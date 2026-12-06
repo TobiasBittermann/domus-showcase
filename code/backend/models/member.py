@@ -34,6 +34,8 @@ class HouseholdMember(TimestampMixin, Base):
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), index=True
     )
+    # Color in the calendar, e.g. "#2a78d6"; without one a default by position is used
+    color: Mapped[str | None] = mapped_column(String(7))
     # Stored for later; permissions are not enforced yet.
     role: Mapped[Role] = mapped_column(pg_enum(Role, "role"), default=Role.MEMBER)
 

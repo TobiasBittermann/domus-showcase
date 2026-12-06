@@ -1,7 +1,7 @@
 # Domus
 
-**Haushalts-App für alle Mitglieder eines Haushalts: gemeinsame Ausgaben, Fixkosten,
-Einkaufslisten und Putzplan.**
+**Haushalts-App für alle Mitglieder eines Haushalts: gemeinsame Ausgaben und Fixkosten,
+Kalender mit Essensplan, Rezepte, Einkaufsliste, Putzplan und ein Board für gemeinsame Momente.**
 Läuft im Browser und auf dem Handy, wird selbst gehostet (Raspberry Pi), Anmeldung ausschließlich
 per **Passkey**: ohne Passwörter.
 
@@ -17,18 +17,47 @@ per **Passkey**: ohne Passwörter.
 
 ## Funktionen
 
+**Finanzen**
+
 - **Ausgaben erfassen:** Kassenzettel im Stapel abtippen, mit persönlichen Anteilen einzelner
-  Personen; der Rest wird Cent-genau auf alle aufgeteilt.
+  Personen; der Rest wird Cent-genau auf alle aufgeteilt. Neue Geschäfte entstehen beim Tippen.
 - **Wer schuldet wem?** Aus allen Einkäufen berechnet Domus die minimale Anzahl an Überweisungen;
   ein Klick auf „Ausgeglichen“ verbucht die Zahlung.
-- **Fixkosten:** Miete, Strom, Internet mit individuellen Anteilen; jedes Mitglied bestätigt pro
-  Monat seine Überweisung an den Zahler, offene Monate werden gesammelt angezeigt.
+- **Fixkosten:** Miete, Strom, Rundfunkbeitrag mit individuellen Anteilen, monatlich, alle _n_
+  Monate oder in festen Kalendermonaten; jedes Mitglied bestätigt seine Überweisung an den Zahler.
 - **Startseite:** offene Schulden, Kennzahlen mit Vormonatsvergleich, Kosten pro Person,
-  Ringdiagramme nach Geschäft.
-- **Haushalt:** Mitglieder und Geschäfte verwalten. Ein Mitglied ist zunächst nur ein Name und
-  kann später per Einladungslink mit einem eigenen Passkey-Konto verknüpft werden.
+  Ringdiagramme nach Geschäft und die Mahlzeiten der Woche.
 
-→ Fachlogik und Rechenweg im Detail: [docs/finanzen.md](docs/finanzen.md)
+**Planen und Organisieren**
+
+- **Kalender:** Tag, Woche, Monat und Jahr; Termine mit Wiederholungen (täglich bis jährlich,
+  mit Ende nach Datum oder Anzahl), Änderungen für „nur diesen“, „diesen und alle folgenden“ oder
+  „alle“ Termine, Zuordnung zu Personen in deren Farbe. Als **ICS-Abo** in jeder Kalender-App
+  (Handy, Thunderbird, Outlook) einbindbar.
+- **Essensplan:** Mahlzeiten mit oder ohne Rezept direkt im Kalender planen, dazu eine kompakte
+  Wochenansicht.
+- **Rezepte:** Zutatentabelle mit Mengen und Einheiten, Portionen umrechnen, Schritt-für-Schritt-
+  Zubereitung, bis zu fünf Bilder. Unbekannte Zutaten werden beim Tippen angelegt, ihre übliche
+  Einheit merkt sich Domus.
+- **Einkaufsliste:** Schnelleingabe („1,5 kg Kartoffeln“), sortiert nach Abteilungen in der
+  Reihenfolge des eigenen Supermarkts, Zutaten der geplanten Mahlzeiten mit einem Klick
+  übernehmen (gleiche Zutaten werden zusammengerechnet). Änderungen erscheinen **sofort auf allen
+  Geräten**: ideal, wenn zwei Personen gleichzeitig einkaufen.
+- **Putzplan:** wiederkehrende Aufgaben, fest einer Person zugeordnet oder reihum wechselnd,
+  abhaken pro Termin, überfällige Aufgaben oben; erscheinen auch im Kalender.
+- **Momente:** ein digitales Board für gemeinsame Erlebnisse (z. B. die WG-Party) mit Text und
+  bis zu fünf Bildern.
+
+**Haushalt**
+
+- **Mitglieder** sind zunächst nur Namen und werden später per Einladungslink mit einem eigenen
+  Passkey-Konto verknüpft. Jede Person wählt ihre **Farbe** frei aus dem RGB-Farbraum.
+- **Mehrere Haushalte** pro Konto (z. B. WG und Familie), mit Wechsel in der Seitenleiste; die
+  Anzahl ist pro Konto begrenzbar, als Grundlage für spätere Lizenzen.
+- **Löschen mit Netz:** Ein gelöschter Haushalt bleibt 30 Tage wiederherstellbar und wird erst
+  dann samt Bildern endgültig entfernt.
+
+→ Fachlogik im Detail: [Finanzen](docs/finanzen.md) · [Planen und Organisieren](docs/planung.md)
 
 ## Technik
 
@@ -36,11 +65,14 @@ per **Passkey**: ohne Passwörter.
 | ---------- | --------------------------------------------------------------------------- |
 | Backend    | Python 3.14, FastAPI, SQLAlchemy 2, Alembic, Pydantic, uv                   |
 | Datenbank  | PostgreSQL 18                                                               |
-| Frontend   | React 19, TypeScript, Vite, React Router, TanStack Query                    |
+| Frontend   | React 19, TypeScript, Vite, React Router, TanStack Query, FullCalendar      |
 | API-Client | aus der OpenAPI-Spezifikation generierte TypeScript-Typen (`openapi-fetch`) |
 | Auth       | WebAuthn / Passkeys (`py_webauthn`), serverseitige Sessions                 |
+| Kalender   | `python-dateutil` (Wiederholungsregeln), `icalendar` (ICS-Abo)              |
+| Bilder     | Pillow: WebP in zwei Größen, Metadaten entfernt                             |
+| Live       | Server-Sent Events                                                          |
 | Qualität   | pytest, Vitest + Testing Library, Ruff, oxlint, Prettier                    |
-| Betrieb    | Docker Compose, Ziel: Raspberry Pi (ARM64)                                  |
+| Betrieb    | Docker Compose auf einem Raspberry Pi (ARM64), Caddy, Tailscale Funnel      |
 
 ## Highlights
 
@@ -50,6 +82,20 @@ per **Passkey**: ohne Passwörter.
   → [Fachlogik](docs/finanzen.md)
 - **Minimale Überweisungen:** Salden aller Mitglieder werden per Greedy-Verfahren mit höchstens
   _n − 1_ Überweisungen ausgeglichen. → [Code](code/backend/services/dashboard.py)
+- **Wiederholungen, die Sommerzeit überstehen:** Serien werden in der Ortszeit ihrer Zeitzone
+  berechnet (der Termin um 19 Uhr bleibt um 19 Uhr), Ausnahmen hängen an einem stabilen
+  Schlüssel pro Termin, und „ab hier ändern“ teilt eine Serie sauber in zwei.
+  → [Code](code/backend/services/recurrence.py) · [Tests](code/backend/tests/test_recurrence.py)
+- **Kalender-Abo nach RFC 5545:** Serien gehen als `RRULE` mit `EXDATE` und `RECURRENCE-ID`
+  hinaus, inklusive `VTIMEZONE`; der geheime Abo-Link wird nur als Hash gespeichert.
+  → [Code](code/backend/services/calendar_feed.py)
+- **Live-Updates ohne Polling:** Ändert jemand die Einkaufsliste, schickt der Server allen offenen
+  Geräten des Haushalts ein Server-Sent Event; ein Herzschlag erkennt halbtote Verbindungen.
+  → [Broker](code/backend/core/events.py) · [Tests](code/backend/tests/test_live_updates.py)
+- **Eingabe, die mitdenkt:** „2 Pck. Butter“ oder „1,5 kg Mehl“ wird in Menge, Einheit und
+  Artikel zerlegt; die Abteilung merkt sich Domus pro Artikel. Auswahlfelder legen Unbekanntes
+  beim Tippen an, ohne Rückfrage. → [Parser](code/frontend/units.ts) ·
+  [Auswahlfeld](code/frontend/CreatablePicker.tsx)
 - **Passkey-only-Authentifizierung:** Registrierung nur per Einladungslink, Anmeldung ohne
   Benutzername (Discoverable Credentials), mehrere Passkeys pro Person, Kontowiederherstellung
   über einmalige, zeitlich begrenzte Links per CLI. → [Details](docs/authentifizierung.md)
@@ -58,29 +104,45 @@ per **Passkey**: ohne Passwörter.
   WebAuthn-Antworten, die das Backend genauso prüft wie die eines echten Geräts.
 - **Sicherheit by Design:** Tokens und Session-IDs werden nur als SHA-256-Hash gespeichert,
   Challenges sind einmalig verwendbar, Cookies `HttpOnly` + `SameSite=Lax`, Prüfung von
-  Origin und RP-ID; jede Anfrage ist auf den eigenen Haushalt beschränkt (per Test abgesichert).
+  Origin und RP-ID; jede Anfrage ist auf den aktiven Haushalt beschränkt (per Test abgesichert).
+  Hochgeladene Bilder werden neu kodiert, EXIF-Daten (z. B. GPS) entfernt.
 - **Typsicherheit über die API-Grenze hinweg:** Das Frontend nutzt Typen, die direkt aus der
   OpenAPI-Spezifikation des Backends erzeugt werden.
-- **Barrierearme, eigene Diagramme:** Ringdiagramme als SVG-Komponente ohne Chart-Bibliothek,
-  Legende als Tabelle, konsistente Farben pro Geschäft, Hell-/Dunkelmodus.
-  → [DonutChart.tsx](code/frontend/DonutChart.tsx)
+- **Eigene, barrierearme Komponenten:** Ringdiagramme als SVG ohne Chart-Bibliothek, ein
+  Farbwähler mit Sättigungsfeld, Farbton-Regler sowie Hex- und RGB-Eingabe; Hell-/Dunkelmodus.
+  → [DonutChart.tsx](code/frontend/DonutChart.tsx) ·
+  [ColorPicker.tsx](code/frontend/ColorPicker.tsx)
 - **Mobile first:** Sidebar am Desktop, ausklappbares Menü am Handy, Dialoge auf Basis von
-  `<dialog>`, Safe-Area-Unterstützung.
+  `<dialog>`, Safe-Area-Unterstützung, breite Tabellen mit fester Aktionsspalte.
 - **Lizenz-Compliance automatisiert:** Jeder Build prüft die Lizenzen aller Abhängigkeiten und
   erzeugt die Lizenzhinweise (`THIRD_PARTY_LICENSES.txt`) automatisch.
   → [Skript](code/scripts/licenses.sh)
-- **Getestet:** 44 Backend-Tests gegen eine echte PostgreSQL-Datenbank, 33 Frontend-Tests mit
+- **Getestet:** 142 Backend-Tests gegen eine echte PostgreSQL-Datenbank, 111 Frontend-Tests mit
   Vitest und Testing Library.
 
 ## Screenshots
 
 Alle Screenshots zeigen fiktive Demodaten.
 
-**Startseite** – hell und dunkel:
+**Startseite**, hell und dunkel:
 
 | Hell                                                                                     | Dunkel                                                                                          |
 | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | <img src="docs/screenshots/desktop-start.png" alt="Startseite im Hellmodus" width="420"> | <img src="docs/screenshots/desktop-start-dark.png" alt="Startseite im Dunkelmodus" width="420"> |
+
+**Kalender und Essensplan:**
+
+| Woche                                                                                             | Monat                                                                                          | Neuer Termin                                                                                                    |
+| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| <img src="docs/screenshots/desktop-calendar.png" alt="Kalender in der Wochenansicht" width="280"> | <img src="docs/screenshots/desktop-calendar-month.png" alt="Kalender im Monat" width="280">    | <img src="docs/screenshots/desktop-event-dialog.png" alt="Dialog für einen wiederkehrenden Termin" width="280"> |
+| **Essensplan**                                                                                    | **Rezepte**                                                                                    | **Rezept**                                                                                                      |
+| <img src="docs/screenshots/desktop-mealplan.png" alt="Essensplan der Woche" width="280">          | <img src="docs/screenshots/desktop-recipes.png" alt="Rezeptübersicht mit Bildern" width="280"> | <img src="docs/screenshots/desktop-recipe.png" alt="Rezept mit Zutaten und Zubereitung" width="280">            |
+
+**Einkaufen, Putzen, Momente:**
+
+| Einkaufsliste                                                                                      | Putzplan                                                                                | Momente                                                                               |
+| -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| <img src="docs/screenshots/desktop-shopping.png" alt="Einkaufsliste nach Abteilungen" width="280"> | <img src="docs/screenshots/desktop-chores.png" alt="Putzplan mit Aufgaben" width="280"> | <img src="docs/screenshots/desktop-moments.png" alt="Board mit Momenten" width="280"> |
 
 **Ausgaben und Fixkosten:**
 
@@ -90,40 +152,45 @@ Alle Screenshots zeigen fiktive Demodaten.
 
 **Auf dem Handy:**
 
-| Startseite                                                                               | Menü                                                                                         | Fixkosten                                                                                     |
-| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| <img src="docs/screenshots/mobile-start.png" alt="Startseite auf dem Handy" width="180"> | <img src="docs/screenshots/mobile-menu.png" alt="Geöffnetes Menü auf dem Handy" width="180"> | <img src="docs/screenshots/mobile-fixed-costs.png" alt="Fixkosten auf dem Handy" width="180"> |
+| Menü                                                                                         | Einkaufsliste                                                                                  | Putzplan                                                                                | Essensplan                                                                                  |
+| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| <img src="docs/screenshots/mobile-menu.png" alt="Geöffnetes Menü auf dem Handy" width="180"> | <img src="docs/screenshots/mobile-shopping.png" alt="Einkaufsliste auf dem Handy" width="180"> | <img src="docs/screenshots/mobile-chores.png" alt="Putzplan auf dem Handy" width="180"> | <img src="docs/screenshots/mobile-mealplan.png" alt="Essensplan auf dem Handy" width="180"> |
 
-**API-Dokumentation** (automatisch aus dem Code erzeugt, OpenAPI 3.1):
+**Personenfarbe wählen** und **API-Dokumentation** (automatisch aus dem Code erzeugt, OpenAPI 3.1):
 
-<img src="docs/screenshots/api-docs.png" alt="Automatisch erzeugte API-Dokumentation" width="640">
+| Farbwähler                                                                                                    | API-Dokumentation                                                                                  |
+| ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| <img src="docs/screenshots/desktop-color-picker.png" alt="Farbwähler für die Farbe einer Person" width="420"> | <img src="docs/screenshots/api-docs.png" alt="Automatisch erzeugte API-Dokumentation" width="420"> |
 
 ## Inhalt dieses Repositorys
 
-| Pfad                                                   | Inhalt                                                   |
-| ------------------------------------------------------ | -------------------------------------------------------- |
-| [docs/finanzen.md](docs/finanzen.md)                   | Ausgaben, Abrechnung, Fixkosten und Startseite im Detail |
-| [docs/architektur.md](docs/architektur.md)             | Aufbau, Komponenten, Datenmodell                         |
-| [docs/authentifizierung.md](docs/authentifizierung.md) | Passkey-Abläufe mit Sequenzdiagrammen                    |
-| [docs/entscheidungen.md](docs/entscheidungen.md)       | Wichtige Designentscheidungen und ihre Begründung        |
-| [code/](code/)                                         | Ausgewählte Code-Auszüge aus dem privaten Repository     |
-| [docs/screenshots/](docs/screenshots/)                 | Screenshots                                              |
+| Pfad                                                   | Inhalt                                                                 |
+| ------------------------------------------------------ | ---------------------------------------------------------------------- |
+| [docs/finanzen.md](docs/finanzen.md)                   | Ausgaben, Abrechnung, Fixkosten und Startseite im Detail               |
+| [docs/planung.md](docs/planung.md)                     | Kalender, Wiederholungen, Essensplan, Rezepte, Einkaufsliste, Putzplan |
+| [docs/architektur.md](docs/architektur.md)             | Aufbau, Komponenten, Datenmodell, Bilder, Live-Updates, Betrieb        |
+| [docs/authentifizierung.md](docs/authentifizierung.md) | Passkey-Abläufe mit Sequenzdiagrammen                                  |
+| [docs/entscheidungen.md](docs/entscheidungen.md)       | Wichtige Designentscheidungen und ihre Begründung                      |
+| [code/](code/)                                         | Ausgewählte Code-Auszüge aus dem privaten Repository                   |
+| [docs/screenshots/](docs/screenshots/)                 | Screenshots                                                            |
 
 ## Projektstand
 
-| Bereich                                     | Stand                                      |
-| ------------------------------------------- | ------------------------------------------ |
-| Projektgerüst, Docker-Setup, Tests          | ✅ fertig                                  |
-| Passkey-Authentifizierung (Backend)         | ✅ fertig, getestet – vorerst abgeschaltet |
-| Layout & Navigation (Frontend)              | ✅ fertig                                  |
-| Haushalt, Mitglieder, Geschäfte             | ✅ fertig                                  |
-| Ausgaben mit persönlichen Anteilen          | ✅ fertig                                  |
-| Fixkosten mit monatlicher Bestätigung       | ✅ fertig                                  |
-| Startseite: Schulden, Ausgleich, Kennzahlen | ✅ fertig                                  |
-| Login im Frontend, Anmeldung einschalten    | 🔜 als Nächstes                            |
-| Einkaufsliste, Putzplan                     | 🔜 geplant                                 |
-| PWA (installierbar, offline-fähig)          | 🔜 geplant                                 |
-| Betrieb auf dem Raspberry Pi mit HTTPS      | 🔜 geplant                                 |
+| Bereich                                         | Stand                       |
+| ----------------------------------------------- | --------------------------- |
+| Projektgerüst, Docker-Setup, Tests              | ✅ fertig                   |
+| Passkey-Authentifizierung mit Einladungen       | ✅ fertig, im Betrieb aktiv |
+| Haushalt, Mitglieder, Farben, mehrere Haushalte | ✅ fertig                   |
+| Ausgaben, Ausgleich, Fixkosten, Startseite      | ✅ fertig                   |
+| Kalender mit Wiederholungen und ICS-Abo         | ✅ fertig                   |
+| Rezepte und Essensplan                          | ✅ fertig                   |
+| Einkaufsliste mit Abteilungen und Live-Updates  | ✅ fertig                   |
+| Putzplan                                        | ✅ fertig                   |
+| Momente                                         | ✅ fertig                   |
+| Betrieb auf dem Raspberry Pi mit HTTPS          | ✅ in Benutzung             |
+| Vorrat (was ist noch im Haus?)                  | 🔜 als Nächstes             |
+| PWA mit Push-Benachrichtigungen                 | 🔜 geplant                  |
+| Lizenzen und Abos                               | 🔜 geplant                  |
 
 ## Entwicklung
 

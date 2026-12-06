@@ -94,6 +94,30 @@ def test_settlement_clears_the_debt(client, members, stores):
     assert client.post("/api/settlements", json=same).status_code == 422
 
 
+def test_list_edit_and_delete_settlements(client, members, stores):
+    expense(client, stores["Rewe"], members["U1"], 2000)
+    body = {"from_member_id": members["U2"], "to_member_id": members["U1"], "amount_cents": 400}
+    created = client.post("/api/settlements", json={**body, "settled_on": "2026-11-20"}).json()
+    assert created["settled_on"] == "2026-11-20"
+    assert [s["id"] for s in client.get("/api/settlements").json()] == [created["id"]]
+    assert transfers(client) == [(members["U2"], members["U1"], 600)]
+
+    # Without a date the old one is kept
+    r = client.put(f"/api/settlements/{created['id']}", json={**body, "amount_cents": 1000})
+    assert r.status_code == 200, r.text
+    assert r.json()["amount_cents"] == 1000
+    assert r.json()["settled_on"] == "2026-11-20"
+    assert transfers(client) == []
+
+    stranger = {**body, "to_member_id": str(uuid.uuid4())}
+    assert client.put(f"/api/settlements/{created['id']}", json=stranger).status_code == 422
+
+    assert client.delete(f"/api/settlements/{created['id']}").status_code == 204
+    assert client.get("/api/settlements").json() == []
+    assert transfers(client) == [(members["U2"], members["U1"], 1000)]
+    assert client.delete(f"/api/settlements/{created['id']}").status_code == 404
+
+
 def test_members_joining_later_do_not_share_older_expenses(client, members, stores):
     expense(client, stores["Rewe"], members["U1"], 1000)
     u3 = client.post("/api/household/members", json={"display_name": "U3"}).json()["id"]
@@ -195,3 +219,50 @@ def test_paid_and_total_costs_per_member(client, members, stores):
         "fixed_cents": 3000,
         "total_cents": 4600,
     }
+
+
+def test_yearly_fixed_costs_count_only_in_their_month(client, members):
+    def kfz(start: date) -> dict:
+        return {
+            "name": "KFZ-Steuer",
+            "amount_cents": 24000,
+            "payer_id": members["U1"],
+            "start_month": str(start),
+            "interval_months": 12,
+            "shares": [
+                {"member_id": members["U1"], "amount_cents": 12000},
+                {"member_id": members["U2"], "amount_cents": 12000},
+            ],
+        }
+
+    # Due last month: averaged into the monthly figure, but not part of this month's costs
+    client.post("/api/fixed-costs", json=kfz(add_months(current_month(), -1)))
+    d = client.get("/api/dashboard").json()
+    assert d["fixed_costs_monthly_cents"] == 2000
+    assert {m["fixed_cents"] for m in d["members"]} == {0}
+    assert d["fixed_cost_debts"][0]["open_count"] == 1
+
+    # Due this month
+    [fc] = client.get("/api/fixed-costs").json()
+    client.put(f"/api/fixed-costs/{fc['id']}", json=kfz(current_month()))
+    d = client.get("/api/dashboard").json()
+    assert {m["fixed_cents"] for m in d["members"]} == {12000}
+
+
+def test_selected_months_are_averaged_per_month(client, members):
+    client.post(
+        "/api/fixed-costs",
+        json={
+            "name": "Versicherung",
+            "amount_cents": 6000,
+            "payer_id": members["U1"],
+            "start_month": str(add_months(current_month(), -12)),
+            "due_months": [2, 11],
+            "shares": [
+                {"member_id": members["U1"], "amount_cents": 3000},
+                {"member_id": members["U2"], "amount_cents": 3000},
+            ],
+        },
+    )
+    # Twice a year 60 € → 10 € per month
+    assert client.get("/api/dashboard").json()["fixed_costs_monthly_cents"] == 1000

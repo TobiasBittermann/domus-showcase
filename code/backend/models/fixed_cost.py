@@ -1,7 +1,17 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy import (
+    ARRAY,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    SmallInteger,
+    String,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -9,16 +19,26 @@ from app.models.common import TimestampMixin
 
 
 class FixedCost(TimestampMixin, Base):
-    """A monthly cost that one member (the payer) transfers for everyone.
+    """A recurring cost that one member (the payer) transfers for everyone.
 
-    The other members owe the payer their share every month and confirm their
-    transfer per month (`FixedCostPayment`).
+    It is due every `interval_months` months, starting with `start_month`
+    (e.g. yearly in December), or, if `due_months` is set, in exactly those
+    calendar months from `start_month` on (e.g. February and November). On each
+    due month the other members owe the payer their share and confirm their
+    transfer (`FixedCostPayment`).
     """
 
     __tablename__ = "fixed_costs"
     __table_args__ = (
         CheckConstraint("amount_cents > 0", name="amount_positive"),
         CheckConstraint("extract(day from start_month) = 1", name="start_month_first_day"),
+        CheckConstraint("interval_months between 1 and 120", name="interval_months_range"),
+        CheckConstraint(
+            "due_months is null or (cardinality(due_months) > 0"
+            " and due_months <@ array[1,2,3,4,5,6,7,8,9,10,11,12]::smallint[]"
+            " and interval_months = 1)",
+            name="due_months_valid",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -32,6 +52,23 @@ class FixedCost(TimestampMixin, Base):
     )
     # First month the cost is due (always the 1st of a month)
     start_month: Mapped[date] = mapped_column(Date)
+    # Due every n months from `start_month` on: 1 monthly, 3 quarterly, 12 yearly, …
+    interval_months: Mapped[int] = mapped_column(default=1, server_default="1")
+    # Alternatively: calendar months (1–12) it is due in every year; overrides the interval
+    due_months: Mapped[list[int] | None] = mapped_column(ARRAY(SmallInteger))
+
+    def is_due(self, month: date) -> bool:
+        """Whether the cost is due in `month` (1st of a month)."""
+        if month < self.start_month:
+            return False
+        if self.due_months:
+            return month.month in self.due_months
+        elapsed = (month.year - self.start_month.year) * 12 + month.month - self.start_month.month
+        return elapsed % self.interval_months == 0
+
+    @property
+    def payments_per_year(self) -> float:
+        return len(self.due_months) if self.due_months else 12 / self.interval_months
 
     shares: Mapped[list[FixedCostShare]] = relationship(
         back_populates="fixed_cost", cascade="all, delete-orphan", lazy="selectin"
@@ -42,7 +79,7 @@ class FixedCost(TimestampMixin, Base):
 
 
 class FixedCostShare(Base):
-    """How much of the monthly amount a member bears (the payer's own share included)."""
+    """How much of each payment a member bears (the payer's own share included)."""
 
     __tablename__ = "fixed_cost_shares"
     __table_args__ = (CheckConstraint("amount_cents > 0", name="amount_positive"),)

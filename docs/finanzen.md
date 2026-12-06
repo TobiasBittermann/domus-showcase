@@ -40,6 +40,10 @@ Ein Kassenzettel wird so aufgeteilt:
   Datenbank-Constraints (`CHECK amount_cents > 0`) und das Formular.
 - Wer **später einzieht**, erbt keine alten Kosten: Der geteilte Betrag wird nur unter den
   Mitgliedern aufgeteilt, die beim Erfassen schon im Haushalt waren.
+- Das **Geschäft** wird getippt: Vorschläge erscheinen beim Schreiben, ein neues Geschäft wird
+  ohne Rückfrage angelegt.
+- Ausgaben und Ausgleichszahlungen lassen sich jederzeit **bearbeiten und löschen**, am Handy
+  über eine feste Aktionsspalte und direkt im Bearbeiten-Dialog.
 
 ## Wer schuldet wem? – minimale Überweisungen
 
@@ -72,13 +76,18 @@ oder gelöscht werden. Die Historie bleibt vollständig erhalten.
 Typischer WG-Fall: Anna überweist die gesamte Miete an den Vermieter, Ben und Clara überweisen ihr
 jeden Monat ihren Anteil. Domus bildet das so ab:
 
-- Jede Fixkosten-Position hat einen **Zahler**, einen Monatsbetrag, einen Startmonat und
+- Jede Fixkosten-Position hat einen **Zahler**, einen Betrag, einen Startmonat und
   **individuelle Anteile** pro Person (z. B. unterschiedlich große Zimmer).
-- Aus Startmonat und Anteilen ergeben sich die **Fälligkeiten** pro Person und Monat – sie werden
-  nicht gespeichert, sondern berechnet. Gespeichert wird nur die **Bestätigung** einer Überweisung.
+- Der **Rhythmus** ist frei: monatlich, alle _n_ Monate ab dem Startmonat (vierteljährlich,
+  jährlich im Dezember …) oder in ausgewählten Kalendermonaten, z. B. eine Versicherung im
+  Februar und im November.
+- Aus Startmonat, Rhythmus und Anteilen ergeben sich die **Fälligkeiten** pro Person und Monat –
+  sie werden nicht gespeichert, sondern berechnet. Gespeichert wird nur die **Bestätigung** einer
+  Überweisung.
 - **Preisänderungen** (neuer Stromabschlag) gelten für alle offenen Monate; bereits bestätigte
   Monate behalten ihren damaligen Betrag, weil er bei der Bestätigung mitgespeichert wird.
-- Versehentliche Bestätigungen lassen sich zurücknehmen.
+- Bestätigte Überweisungen lassen sich korrigieren oder löschen; der Anteil gilt dann wieder als
+  offen.
 
 ```mermaid
 erDiagram
@@ -89,6 +98,8 @@ erDiagram
         int amount_cents
         uuid payer_id
         date start_month "immer der 1."
+        int interval_months "1 bis 120"
+        smallint_array due_months "optional, z. B. 2,5,8,11"
     }
     FIXED_COST_SHARE {
         uuid member_id
@@ -137,7 +148,8 @@ Die Rechenlogik ist gegen eine echte PostgreSQL-Datenbank getestet, u. a.:
 - Mitglieder, die später einziehen, zahlen nicht für alte Einkäufe
 - Ausgleichszahlungen bringen den Saldo auf null
 - Fixkosten: keine Fälligkeit für den Zahler selbst und vor dem Startmonat, Preisänderung behält
-  bestätigte Beträge, Bestätigen und Zurücknehmen
+  bestätigte Beträge, Bestätigen, Korrigieren und Zurücknehmen, Intervalle und feste
+  Kalendermonate
 - Zugriff auf Daten eines fremden Haushalts wird abgelehnt
 
 Im Frontend prüfen Tests mit Testing Library die Seiten aus Nutzersicht (Rollen, Beschriftungen,

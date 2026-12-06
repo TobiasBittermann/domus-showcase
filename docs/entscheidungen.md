@@ -62,14 +62,15 @@ Tabellen; ein Konto wird per Einladungslink mit einem Mitglied verknüpft.
 (z. B. Kinder). Ausgaben und Fixkosten verweisen auf Mitglieder, nicht auf Konten. Später kann ein
 Konto mehreren Haushalten angehören, ohne das Datenmodell umzubauen.
 
-## Anmeldung fertig gebaut, aber per Schalter abgeschaltet
+## Anmeldung per Schalter
 
-**Entscheidung:** Die Passkey-Anmeldung ist vollständig implementiert und getestet, wird aber erst
-mit `AUTH_ENABLED=true` erzwungen. Bis dahin handelt jede Anfrage als ältestes Mitglied.
+**Entscheidung:** Die Passkey-Anmeldung wird über `AUTH_ENABLED` erzwungen. Im Betrieb ist sie
+an; in der lokalen Entwicklung kann sie aus bleiben, dann handelt jede Anfrage als ältestes
+Mitglied.
 
-**Warum:** Passkeys brauchen HTTPS mit fester Domain – das gibt es erst im Betrieb auf dem Pi.
-Die Fachfunktionen sollten aber schon jetzt im Alltag erprobt werden. Weil die gesamte Fachlogik
-nur das „aktuelle Mitglied“ kennt (eine FastAPI-Dependency), ändert das Umlegen des Schalters
+**Warum:** Passkeys brauchen HTTPS mit fester Domain, die es lokal nicht gibt. So ließen sich die
+Fachfunktionen entwickeln und im Alltag erproben, bevor der Pi mit HTTPS lief. Weil die gesamte
+Fachlogik nur das „aktuelle Mitglied“ kennt (eine FastAPI-Dependency), änderte das Einschalten
 nichts an Services oder Tests der Fachbereiche.
 
 ## Geldbeträge als ganze Cent
@@ -107,12 +108,82 @@ während bereits bezahlte Monate unverändert bleiben – genau wie auf dem Kont
 Eine eigene Komponente gibt volle Kontrolle über Barrierefreiheit (Legende als Tabelle,
 Textalternative), konsistente Farben pro Geschäft und den Dunkelmodus.
 
+## Wiederholungen als Regel, berechnet in Ortszeit
+
+**Entscheidung:** Eine Terminserie wird als Regel (Häufigkeit, Intervall, Wochentage, Ende)
+gespeichert und bei jeder Abfrage für den angezeigten Zeitraum aufgelöst. Gerechnet wird in der
+Ortszeit der Zeitzone des Termins; Ausnahmen hängen an einem Schlüssel aus dem ursprünglichen
+Startzeitpunkt.
+
+**Warum:** Einzelne Datensätze pro Termin wären bei „jede Woche, ohne Ende“ unendlich und müssten
+bei jeder Änderung der Serie alle umgeschrieben werden. Die Regel entspricht direkt dem
+iCalendar-`RRULE`, so dass das ICS-Abo keine Übersetzung braucht. In UTC zu rechnen wäre
+einfacher, ließe aber jeden Termin bei der Zeitumstellung um eine Stunde springen.
+
+## FullCalendar statt eigener Kalenderansicht
+
+**Entscheidung:** Die Kalenderansichten kommen von FullCalendar (MIT-Lizenz); Wiederholungen,
+Ausnahmen und Rechte bleiben vollständig im Backend.
+
+**Warum:** Anders als bei den Diagrammen ist eine gute Kalenderansicht viel Arbeit
+(überlappende Termine, Ziehen, Tag/Woche/Monat, Tastatur). FullCalendar ist ausgereift und
+lizenzrechtlich unproblematisch. Weil das Backend die Serien selbst auflöst, bekommt die Ansicht
+nur fertige Einzeltermine und ließe sich austauschen.
+
+## Server-Sent Events statt Polling oder WebSockets
+
+**Entscheidung:** Die Einkaufsliste erfährt über Server-Sent Events, dass sich etwas geändert hat,
+und lädt sich dann über die normale API neu.
+
+**Warum:** Polling alle paar Sekunden erzeugt fast nur leere Anfragen und ist trotzdem verzögert.
+WebSockets wären bidirektional, das braucht hier niemand; SSE ist einfaches HTTP, nutzt das
+Session-Cookie und den bestehenden Proxy, und der Browser verbindet sich von selbst neu. Da nur
+„geändert“ gemeldet wird, gibt es kein zweites Datenformat neben der API.
+
+## Bilder als WebP im Dateisystem
+
+**Entscheidung:** Hochgeladene Bilder werden neu kodiert (WebP, zwei Größen, ohne Metadaten) und
+in einem Volume abgelegt; die Datenbank speichert nur Verweise.
+
+**Warum:** Bilder in der Datenbank würden Backups und Abfragen aufblähen. Neu kodieren entfernt
+Standortdaten aus Handyfotos, normalisiert die Ausrichtung, spart auf dem Pi Speicher und
+verhindert, dass beliebige Dateien ausgeliefert werden.
+
+## Haushalte erst nach 30 Tagen endgültig löschen
+
+**Entscheidung:** Ein gelöschter Haushalt wird nur markiert und verschwindet für alle Mitglieder
+sofort. Endgültig gelöscht wird er nach 30 Tagen, samt Bildern; bis dahin lässt er sich per CLI
+wiederherstellen.
+
+**Warum:** Ein Haushalt enthält Jahre an Buchungen, Rezepten und Fotos. Ein versehentlicher Klick
+darf das nicht sofort vernichten, aber gelöschte Daten sollen auch nicht ewig liegen bleiben.
+
+## Limit für Haushalte am Konto
+
+**Entscheidung:** Wie viele Haushalte ein Konto anlegen darf, steht als Zahl am Konto (leer =
+unbegrenzt) und wird vorerst per CLI gesetzt.
+
+**Warum:** Später sollen Lizenzen bzw. Abos darüber entscheiden. Mit dem Limit als einfachem Feld
+muss eine Zahlungsanbindung nur noch diese Zahl setzen; die Prüfung in der App bleibt gleich.
+
+## Anlegen beim Tippen statt Rückfragen
+
+**Entscheidung:** Unbekannte Geschäfte, Zutaten und Abteilungen werden beim Verlassen des Felds
+angelegt, ohne Bestätigungsdialog. Domus merkt sich die zuletzt verwendete Einheit pro Zutat und
+die Abteilung pro Artikel.
+
+**Warum:** Ein Kassenzettel oder ein Rezept wird schnell nebenbei erfasst; jede Rückfrage stört.
+Ein falsch angelegter Eintrag ist leicht umbenannt oder gelöscht, eine unterbrochene Eingabe
+nervt bei jedem Einkauf.
+
 ## Selbst gehostet auf dem Raspberry Pi
 
-**Entscheidung:** Betrieb per Docker Compose auf eigener Hardware.
+**Entscheidung:** Betrieb per Docker Compose auf eigener Hardware, von außen erreichbar über
+Tailscale Funnel.
 
-**Warum:** Haushaltsdaten (Ausgaben, Einkäufe) bleiben im eigenen Netz. Docker sorgt dafür, dass
-Entwicklung auf dem PC und Betrieb auf dem Pi identisch sind.
+**Warum:** Haushaltsdaten (Ausgaben, Fotos, Termine) bleiben auf eigener Hardware. Docker sorgt
+dafür, dass Entwicklung auf dem PC und Betrieb auf dem Pi identisch sind. Tailscale Funnel liefert
+HTTPS mit gültigem Zertifikat, ohne einen Port am Router zu öffnen.
 
 ## Lizenz-Compliance im Build
 

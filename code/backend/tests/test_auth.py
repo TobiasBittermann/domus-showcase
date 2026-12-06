@@ -154,3 +154,41 @@ def test_recovery_link_adds_new_passkey(client, db, household):
 
     client.post("/api/auth/logout")
     assert login(client, new_device)["username"] == "tobi"
+
+
+def test_auth_status(client, db, household):
+    assert client.get("/api/auth/status").json() == {"auth_enabled": True, "user": None}
+
+    register(client, invite_token(db, household))
+    status = client.get("/api/auth/status").json()
+    assert status["auth_enabled"] is True
+    assert status["user"]["username"] == "tobi"
+
+
+def test_accepts_extra_fields_sent_by_browsers(client, db, household):
+    """The frontend sends the full PublicKeyCredential JSON, as browsers produce it."""
+    authenticator = SoftAuthenticator()
+    body = client.post(
+        "/api/auth/register/options",
+        json={"token": invite_token(db, household), "username": "tobi", "display_name": "Tobi"},
+    ).json()
+    credential = authenticator.create(body["options"])
+    credential["response"]["transports"] = ["usb", "nfc"]
+    credential["authenticatorAttachment"] = "cross-platform"
+    credential["clientExtensionResults"] = {"credProps": {"rk": True}}
+    r = client.post(
+        "/api/auth/register/verify",
+        json={"challenge_id": body["challenge_id"], "credential": credential, "passkey_name": "Y"},
+    )
+    assert r.status_code == 200, r.text
+
+    client.post("/api/auth/logout")
+    body = client.post("/api/auth/login/options").json()
+    credential = authenticator.get(body["options"])
+    credential["authenticatorAttachment"] = "cross-platform"
+    credential["clientExtensionResults"] = {}
+    r = client.post(
+        "/api/auth/login/verify",
+        json={"challenge_id": body["challenge_id"], "credential": credential},
+    )
+    assert r.status_code == 200, r.text

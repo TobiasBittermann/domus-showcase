@@ -4,10 +4,9 @@ Domus verwendet **ausschließlich Passkeys** (WebAuthn/FIDO2). Es gibt keine Pas
 vergessen, wiederverwendet oder gestohlen werden können. Auf dem Handy reicht Fingerabdruck oder
 Gesichtserkennung.
 
-> **Stand:** Backend und Tests sind fertig. Die Anmeldung ist vorerst per Schalter
-> (`AUTH_ENABLED=false`) abgeschaltet, bis Domus mit HTTPS und fester Domain auf dem Raspberry Pi
-> läuft – Passkeys sind an die Domain gebunden. Bis dahin gilt jede Anfrage als ältestes
-> Mitglied des Haushalts; der Login im Frontend folgt als Nächstes.
+> **Stand:** Im Betrieb auf dem Raspberry Pi aktiv (HTTPS mit fester Domain, an die die Passkeys
+> gebunden sind). Für die lokale Entwicklung lässt sich die Anmeldung per Schalter
+> (`AUTH_ENABLED=false`) abschalten.
 
 ## Grundprinzip
 

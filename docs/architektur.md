@@ -8,16 +8,23 @@ flowchart LR
         UI["React-App<br/>(TypeScript, Vite)"]
     end
 
+    Funnel["Tailscale Funnel<br/>(HTTPS-Zertifikat)"]
+
     subgraph Server["Docker Compose (Raspberry Pi)"]
-        Proxy["Reverse Proxy<br/>(Entwicklung: Vite-Proxy,<br/>Betrieb: Caddy mit HTTPS)"]
+        Proxy["Caddy<br/>(Entwicklung: Vite-Proxy)"]
         API["FastAPI-Backend<br/>(Python 3.14)"]
         DB[("PostgreSQL 18")]
+        Media[("Bilder<br/>(Docker-Volume)")]
     end
 
-    UI -- "HTTPS, eine Origin" --> Proxy
+    Cal["Kalender-Apps"]
+
+    UI -- "HTTPS, eine Origin" --> Funnel --> Proxy
+    Cal -- "ICS-Abo" --> Funnel
     Proxy -- "/api/*" --> API
     Proxy -- "statische Dateien" --> UI
     API -- "SQLAlchemy 2 / psycopg 3" --> DB
+    API --> Media
 ```
 
 Frontend und API laufen bewusst **unter derselben Origin**: Der Proxy liefert die React-App aus und
@@ -30,17 +37,25 @@ und Passkeys sind an genau eine Domain gebunden.
 backend/
 ├── app/
 │   ├── api/            # Router und Abhängigkeiten (aktueller Benutzer, DB-Session)
-│   ├── core/           # Konfiguration (pydantic-settings), DB-Engine, Krypto-Helfer
+│   ├── core/           # Konfiguration (pydantic-settings), DB-Engine, Krypto-Helfer,
+│   │                   #   Live-Updates (Server-Sent Events)
 │   ├── models/         # SQLAlchemy-Modelle, nach Fachbereich sortiert
 │   │   ├── common/       #   Mixins, Spaltentypen
-│   │   ├── household/    #   Haushalt, Mitglieder, Konten, Rollen
+│   │   ├── household/    #   Haushalte, Mitglieder (mit Farbe), Konten, Rollen
 │   │   ├── auth/         #   Passkeys, Sessions, Einladungs-Tokens, Challenges
 │   │   ├── expenses/     #   Geschäfte, Ausgaben, persönliche Anteile, Ausgleichszahlungen
-│   │   └── fixed_costs/  #   Fixkosten, Anteile, bestätigte Monatszahlungen
+│   │   ├── fixed_costs/  #   Fixkosten, Anteile, bestätigte Zahlungen
+│   │   ├── calendar/     #   Termine, Ausnahmen, Mahlzeiten, Kalender-Abos
+│   │   ├── recipes/      #   Zutaten, Rezepte, Schritte, Bilder
+│   │   ├── shopping/     #   Einkaufsliste, Abteilungen, gemerkte Abteilungen
+│   │   ├── chores/       #   Putzaufgaben, erledigte Termine
+│   │   └── moments/      #   Momente mit Bildern
 │   ├── services/       # Fachlogik, unabhängig von HTTP (auth, household, expenses,
-│   │                   #   fixed_costs, dashboard)
+│   │                   #   fixed_costs, dashboard, calendar, recurrence, calendar_feed,
+│   │                   #   recipes, shopping, chores, moments, images, media)
 │   ├── schemas.py      # Pydantic-Modelle für Requests/Responses
-│   └── cli.py          # Verwaltungsbefehle (Typer)
+│   └── cli.py          # Verwaltungsbefehle (Typer): Wiederherstellungslinks,
+│                       #   Haushalte wiederherstellen, Haushalts-Limit setzen
 ├── alembic/            # Datenbank-Migrationen
 └── tests/              # pytest gegen echte PostgreSQL-Testdatenbank
 ```
@@ -50,10 +65,17 @@ backend/
   passende HTTP-Statuscodes (404, 409, 422) übersetzen.
 - **Mandantentrennung:** Jede Anfrage läuft im Kontext eines Haushaltsmitglieds
   (`CurrentMember`-Dependency, [deps.py](../code/backend/api/deps.py)). Services prüfen, dass
-  alle referenzierten Mitglieder, Geschäfte und Fixkosten zu diesem Haushalt gehören.
-- **Anmeldung per Schalter:** Solange `AUTH_ENABLED=false` ist, handelt jede Anfrage als ältestes
-  Mitglied des einzigen Haushalts. Die Passkey-Anmeldung ist fertig und getestet, wird aber erst
-  erzwungen, wenn der Schalter umgelegt wird; die Fachlogik merkt davon nichts.
+  alle referenzierten Mitglieder, Geschäfte, Rezepte, Termine usw. zu diesem Haushalt gehören.
+- **Mehrere Haushalte:** Ein Konto kann Mitglied in mehreren Haushalten sein. Welcher gerade aktiv
+  ist, merkt sich der Browser in einem Cookie; das Backend prüft bei jeder Anfrage, dass das
+  Konto dort wirklich Mitglied ist, und fällt sonst auf den ältesten eigenen Haushalt zurück. Wie
+  viele Haushalte ein Konto anlegen darf, steht am Konto (`household_limit`, leer = unbegrenzt)
+  und wird per CLI gesetzt.
+- **Anmeldung per Schalter:** Im Betrieb ist die Passkey-Anmeldung aktiv (`AUTH_ENABLED=true`).
+  Für die lokale Entwicklung lässt sie sich abschalten, dann handelt jede Anfrage als ältestes
+  Mitglied; die Fachlogik merkt davon nichts.
+- **Hintergrundaufgaben** ohne zusätzlichen Dienst: Ein Task im Lifespan von FastAPI löscht alle
+  sechs Stunden Haushalte endgültig, die seit mehr als 30 Tagen als gelöscht markiert sind.
 - **Migrationen:** Alembic mit Autogenerate und festen Namenskonventionen für Constraints; der
   Container wendet ausstehende Migrationen beim Start an.
 - **Tests:** laufen gegen eine echte PostgreSQL-Datenbank (keine SQLite-Abkürzung), jede Tabelle
@@ -125,17 +147,66 @@ erDiagram
   Ausgleich nie an sich selbst), eindeutige Namen je Haushalt, `ON DELETE RESTRICT` für Mitglieder,
   auf die noch Buchungen verweisen.
 - **Nichts Abgeleitetes wird gespeichert:** Salden, Schulden und Fälligkeiten werden aus den
-  Buchungen berechnet, so dass sie nie auseinanderlaufen können.
-- Details zur Fachlogik: [finanzen.md](finanzen.md); Details zu den Auth-Tabellen:
-  [authentifizierung.md](authentifizierung.md).
+  Buchungen berechnet, die einzelnen Termine einer Serie aus ihrer Regel, wer mit Putzen dran ist
+  aus der Reihenfolge. So kann nichts auseinanderlaufen.
+- **Flexible Teile als JSONB:** Wiederholungsregeln, geänderte Einzeltermine und die
+  Putz-Reihenfolge sind kleine, zusammengehörige Strukturen, die immer als Ganzes gelesen werden.
+  Sie liegen als JSONB in der Zeile und werden von Pydantic geprüft.
+- **Soft Delete für Haushalte:** Löschen setzt nur `deleted_at`. Nach 30 Tagen entfernt die
+  Bereinigung alles, auch Bilddateien und Konten, die zu keinem Haushalt mehr gehören.
+- Details zur Fachlogik: [finanzen.md](finanzen.md), [planung.md](planung.md); Details zu den
+  Auth-Tabellen: [authentifizierung.md](authentifizierung.md).
+
+### Planen und Organisieren
+
+```mermaid
+erDiagram
+    HOUSEHOLD ||--o{ CALENDAR_EVENT : ""
+    CALENDAR_EVENT ||--o{ EVENT_EXCEPTION : "geänderte / gelöschte Termine"
+    CALENDAR_EVENT }o--o{ HOUSEHOLD_MEMBER : "Personen"
+    HOUSEHOLD_MEMBER ||--o| CALENDAR_FEED : "ICS-Abo"
+    HOUSEHOLD ||--o{ MEAL : ""
+    RECIPE |o--o{ MEAL : "optional"
+    HOUSEHOLD ||--o{ RECIPE : ""
+    RECIPE ||--o{ RECIPE_INGREDIENT : ""
+    INGREDIENT ||--o{ RECIPE_INGREDIENT : ""
+    RECIPE ||--o{ RECIPE_STEP : ""
+    RECIPE ||--o{ RECIPE_IMAGE : "max. 5"
+    HOUSEHOLD ||--o{ SHOPPING_ITEM : ""
+    SHOPPING_CATEGORY |o--o{ SHOPPING_ITEM : "Abteilung"
+    HOUSEHOLD ||--o{ CHORE : ""
+    CHORE ||--o{ CHORE_COMPLETION : ""
+    HOUSEHOLD ||--o{ MOMENT : ""
+    MOMENT ||--o{ MOMENT_IMAGE : "max. 5"
+
+    CALENDAR_EVENT {
+        timestamptz start_at
+        string timezone "IANA, z. B. Europe/Berlin"
+        jsonb recurrence "Regel oder leer"
+    }
+    EVENT_EXCEPTION {
+        string occurrence_key "20261211 oder 20261211T183000Z"
+        bool cancelled
+        jsonb override
+    }
+    INGREDIENT {
+        string name "je Haushalt eindeutig"
+        enum default_unit "zuletzt verwendet"
+    }
+    CALENDAR_FEED {
+        string token_hash "SHA-256"
+    }
+```
 
 ## Frontend
 
 ```
 src/
 ├── api/          # generierte OpenAPI-Typen, typisierter Client, TanStack-Query-Hooks
-├── components/   # Layout, Modal, Formulare, dashboard/ (Diagramme, Karten)
-├── pages/        # Start, Ausgaben, Fixkosten, Geschäfte, Haushalt (+ Tests)
+├── components/   # Layout, Modal, Auswahlfeld, Farbwähler, Bild-Upload, Formulare;
+│                 #   nach Bereich: dashboard/, calendar/, recipes/, shopping/, chores/
+├── lib/          # reine Funktionen mit Tests: Geld, Einheiten-Parser, Farben, Kalender
+├── pages/        # eine Seite pro Bereich (+ Tests)
 └── router.tsx
 ```
 
@@ -147,7 +218,14 @@ src/
 - **Ersteinrichtung:** Gibt es noch keinen Haushalt, zeigt ein `HouseholdGate` statt der Seiten
   einen Einrichtungsdialog (Name des Haushalts und eigener Name).
 - **Dialoge** basieren auf dem nativen `<dialog>`-Element: Fokusfalle, Escape und Hintergrund
-  ohne zusätzliche Bibliothek.
+  ohne zusätzliche Bibliothek. Der Fokus springt beim Öffnen auf das wichtigste Feld
+  (`data-autofocus`), nicht auf den Schließen-Knopf.
+- **Ein Auswahlfeld für alles, was man anlegen kann:** Geschäfte, Zutaten und Abteilungen nutzen
+  dieselbe Combobox ([CreatablePicker.tsx](../code/frontend/CreatablePicker.tsx)): Vorschläge
+  per Pfeiltasten, Enter, Tab oder Verlassen des Felds übernimmt den Treffer oder legt den
+  Eintrag neu an.
+- **Kalender** mit FullCalendar (MIT-Lizenz); Termine, Mahlzeiten und Aufgaben kommen als ein
+  Datenstrom aus dem Backend, das die Serien bereits aufgelöst hat.
 - **Diagramme** sind eigene SVG-Komponenten statt einer Chart-Bibliothek (kleines Bundle, volle
   Kontrolle über Barrierefreiheit und Farben).
 - **Layout:** feste Sidebar ab Tablet-Breite, auf dem Handy ein ausklappbares Menü
@@ -156,9 +234,56 @@ src/
 - **Tests:** Vitest + Testing Library prüfen die Seiten aus Nutzersicht gegen ein simuliertes
   Backend (`fetch` wird ersetzt).
 
+## Bilder
+
+Rezepte und Momente haben bis zu fünf Bilder. Hochgeladene Dateien werden nie unverändert
+gespeichert:
+
+1. Pillow öffnet das Bild, dreht es gemäß EXIF-Ausrichtung und verwirft alle Metadaten (z. B.
+   GPS-Position, Kameramodell).
+2. Es wird als **WebP** in zwei Größen abgelegt: 1600 px für die Detailansicht, 640 px für
+   Übersichten.
+3. Die Dateien liegen in einem Docker-Volume, in der Datenbank nur Verweis, Reihenfolge und Maße.
+   Ausgeliefert werden sie über das Backend, damit auch Bilder nur für den eigenen Haushalt
+   sichtbar sind.
+
+Das Backup-Skript sichert Datenbank und Bilder-Volume gemeinsam.
+
+## Live-Updates
+
+```mermaid
+sequenceDiagram
+    participant A as Handy A
+    participant B as Handy B
+    participant API as Backend
+    B->>API: GET /api/shopping/events (bleibt offen)
+    A->>API: POST /api/shopping
+    API->>API: speichern, Broker benachrichtigen
+    API-->>B: event: changed
+    B->>API: GET /api/shopping
+    loop alle 25 s
+        API-->>B: event: ping
+    end
+```
+
+- **Server-Sent Events** statt WebSockets: Der Server muss nur melden, _dass_ sich etwas geändert
+  hat; das Frontend lädt die Liste dann über die normale API neu. Das braucht keine eigene
+  Nachrichtenstruktur und funktioniert mit Cookies und dem bestehenden Proxy.
+- **Broker im Prozess:** Pro Haushalt eine Menge von `asyncio`-Queues
+  ([events.py](../code/backend/core/events.py)). Domus läuft mit einem Backend-Prozess; für
+  mehrere wäre PostgreSQL `LISTEN/NOTIFY` der nächste Schritt.
+- **Robust hinter Proxys:** Ein Herzschlag alle 25 Sekunden; bleibt er 70 Sekunden aus, baut der
+  Browser die Verbindung neu auf. Caddy komprimiert den Stream nicht, damit Nachrichten sofort
+  durchgehen, und beim Neustart werden offene Streams sauber beendet.
+
 ## Entwicklung & Betrieb
 
 - `docker compose up` startet Datenbank, Backend (mit Auto-Reload) und Vite-Dev-Server.
 - Das Backend-Image wird mit `uv` gebaut; Abhängigkeiten liegen in einer eigenen Schicht und
   bleiben im Cache, solange sich das Lockfile nicht ändert.
-- Ziel ist ein Raspberry Pi: alle Images sind ARM64-fähig, HTTPS über Caddy.
+- **Betrieb auf einem Raspberry Pi:** eigene Compose-Datei mit Caddy als Webserver (Sicherheits-
+  Header, Caching der Assets mit Content-Hash). HTTPS und die öffentliche Adresse kommen von
+  **Tailscale Funnel**, so dass am Router kein Port geöffnet werden muss. Die API-Dokumentation
+  ist im Betrieb abgeschaltet.
+- **Updates:** Backup, `git pull`, Images neu bauen; ausstehende Migrationen wendet das Backend
+  beim Start an.

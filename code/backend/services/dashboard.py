@@ -94,23 +94,61 @@ def minimal_transfers(balance: dict[uuid.UUID, int]) -> list[TransferOut]:
     return transfers
 
 
+def list_settlements(db: Session, household: Household) -> list[Settlement]:
+    stmt = (
+        select(Settlement)
+        .where(Settlement.household_id == household.id)
+        .order_by(Settlement.settled_on.desc(), Settlement.created_at.desc())
+    )
+    return list(db.scalars(stmt))
+
+
+def get_settlement(db: Session, household: Household, settlement_id: uuid.UUID) -> Settlement:
+    settlement = db.get(Settlement, settlement_id)
+    if settlement is None or settlement.household_id != household.id:
+        raise LookupError("Settlement not found")
+    return settlement
+
+
+def _check_settlement_members(household: Household, data: SettlementIn) -> None:
+    member_ids = {m.id for m in household.members}
+    if data.from_member_id not in member_ids or data.to_member_id not in member_ids:
+        raise SettlementError("Settlement refers to a non-member")
+
+
 def create_settlement(
     db: Session, member: HouseholdMember, data: SettlementIn, today: date | None = None
 ) -> Settlement:
-    member_ids = {m.id for m in member.household.members}
-    if data.from_member_id not in member_ids or data.to_member_id not in member_ids:
-        raise SettlementError("Settlement refers to a non-member")
+    _check_settlement_members(member.household, data)
     settlement = Settlement(
         household_id=member.household_id,
         from_member_id=data.from_member_id,
         to_member_id=data.to_member_id,
         amount_cents=data.amount_cents,
-        settled_on=today or date.today(),
+        settled_on=data.settled_on or today or date.today(),
         created_by_id=member.id,
     )
     db.add(settlement)
     db.commit()
     return settlement
+
+
+def update_settlement(
+    db: Session, household: Household, settlement: Settlement, data: SettlementIn
+) -> Settlement:
+    _check_settlement_members(household, data)
+    settlement.from_member_id = data.from_member_id
+    settlement.to_member_id = data.to_member_id
+    settlement.amount_cents = data.amount_cents
+    if data.settled_on is not None:
+        settlement.settled_on = data.settled_on
+    db.commit()
+    return settlement
+
+
+def delete_settlement(db: Session, settlement: Settlement) -> None:
+    db.delete(settlement)
+    db.commit()
 
 
 # --- Dashboard -------------------------------------------------------------------
@@ -175,7 +213,7 @@ def _member_month(
             shopping[member_id] += cents
 
     for fc in fixed_costs.list_fixed_costs(db, household):
-        if fc.start_month <= month:
+        if fc.is_due(month):
             for share in fc.shares:
                 fixed[share.member_id] += share.amount_cents
 
@@ -199,10 +237,13 @@ def dashboard(db: Session, household: Household, today: date | None = None) -> D
 
     month_by_store = _by_store(db, household, month, next_month)
     previous = _by_store(db, household, previous_month, month)
-    monthly_fixed = sum(
-        fc.amount_cents
-        for fc in fixed_costs.list_fixed_costs(db, household)
-        if fc.start_month <= month
+    # Yearly costs count with a twelfth, so the tile shows the real monthly burden
+    monthly_fixed = round(
+        sum(
+            fc.amount_cents * fc.payments_per_year / 12
+            for fc in fixed_costs.list_fixed_costs(db, household)
+            if fc.start_month <= month
+        )
     )
     return DashboardOut(
         transfers=minimal_transfers(balances(db, household)),

@@ -1,4 +1,4 @@
-"""Recurring monthly costs: who owes the payer what, and confirmed transfers."""
+"""Recurring costs (monthly, yearly, …): who owes the payer what, and confirmed transfers."""
 
 import uuid
 from collections.abc import Iterator
@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import FixedCost, FixedCostPayment, FixedCostShare, Household, HouseholdMember
-from app.schemas import FixedCostIn
+from app.schemas import FixedCostIn, PaymentUpdate
 
 
 class FixedCostError(ValueError):
@@ -77,7 +77,11 @@ def create_fixed_cost(db: Session, household: Household, data: FixedCostIn) -> F
 
 
 def update_fixed_cost(db: Session, fixed_cost: FixedCost, data: FixedCostIn) -> FixedCost:
-    """Changes apply to all open months; confirmed months keep their amount."""
+    """Changes apply to all open months; confirmed months keep their amount.
+
+    Confirmed payments for months that are no longer due (new interval or start)
+    are kept in the history.
+    """
     household = db.get_one(Household, fixed_cost.household_id)
     _check_members(household, data)
     fixed_cost.shares.clear()
@@ -92,6 +96,8 @@ def _apply(fixed_cost: FixedCost, data: FixedCostIn) -> None:
     fixed_cost.amount_cents = data.amount_cents
     fixed_cost.payer_id = data.payer_id
     fixed_cost.start_month = data.start_month
+    fixed_cost.interval_months = data.interval_months
+    fixed_cost.due_months = data.due_months
     fixed_cost.shares = [
         FixedCostShare(member_id=s.member_id, amount_cents=s.amount_cents) for s in data.shares
     ]
@@ -108,7 +114,7 @@ def delete_fixed_cost(db: Session, fixed_cost: FixedCost) -> None:
 def _dues(fixed_cost: FixedCost, months: Iterator[date] | list[date]) -> Iterator[Due]:
     payments = {(p.member_id, p.month): p for p in fixed_cost.payments}
     for month in months:
-        if month < fixed_cost.start_month:
+        if not fixed_cost.is_due(month):
             continue
         for share in fixed_cost.shares:
             # The payer transfers the whole amount and owes nobody
@@ -143,8 +149,8 @@ def confirm_payment(
     confirmed_by: HouseholdMember | None,
 ) -> Due:
     month = month.replace(day=1)
-    if month < fixed_cost.start_month:
-        raise FixedCostError("The fixed cost is not due in this month yet")
+    if not fixed_cost.is_due(month):
+        raise FixedCostError("The fixed cost is not due in this month")
     if member_id == fixed_cost.payer_id:
         raise FixedCostError("The payer does not owe anything")
     share = next((s for s in fixed_cost.shares if s.member_id == member_id), None)
@@ -172,4 +178,52 @@ def revoke_payment(db: Session, fixed_cost: FixedCost, member_id: uuid.UUID, mon
     if payment is None:
         raise LookupError("Payment not found")
     fixed_cost.payments.remove(payment)
+    db.commit()
+
+
+# --- Payment history -----------------------------------------------------------
+
+
+def list_payments(db: Session, household: Household) -> list[FixedCostPayment]:
+    """All confirmed transfers, newest month first."""
+    stmt = (
+        select(FixedCostPayment)
+        .join(FixedCostPayment.fixed_cost)
+        .where(FixedCost.household_id == household.id)
+        .order_by(FixedCostPayment.month.desc(), FixedCost.name, FixedCostPayment.confirmed_at)
+    )
+    return list(db.scalars(stmt))
+
+
+def get_payment(db: Session, household: Household, payment_id: uuid.UUID) -> FixedCostPayment:
+    payment = db.get(FixedCostPayment, payment_id)
+    if payment is None or payment.fixed_cost.household_id != household.id:
+        raise LookupError("Payment not found")
+    return payment
+
+
+def update_payment(db: Session, payment: FixedCostPayment, data: PaymentUpdate) -> FixedCostPayment:
+    fixed_cost = payment.fixed_cost
+    month = data.month.replace(day=1)
+    if not fixed_cost.is_due(month):
+        raise FixedCostError("The fixed cost is not due in this month")
+    if data.member_id == fixed_cost.payer_id:
+        raise FixedCostError("The payer does not owe anything")
+    if not any(s.member_id == data.member_id for s in fixed_cost.shares):
+        raise FixedCostError("This member has no share in the fixed cost")
+    if any(
+        p.id != payment.id and p.member_id == data.member_id and p.month == month
+        for p in fixed_cost.payments
+    ):
+        raise AlreadyConfirmedError("Payment is already confirmed")
+    payment.member_id = data.member_id
+    payment.month = month
+    payment.amount_cents = data.amount_cents
+    db.commit()
+    return payment
+
+
+def delete_payment(db: Session, payment: FixedCostPayment) -> None:
+    """The share counts as open again."""
+    payment.fixed_cost.payments.remove(payment)
     db.commit()

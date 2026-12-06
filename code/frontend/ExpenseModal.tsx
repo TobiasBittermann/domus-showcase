@@ -1,13 +1,16 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 
 import {
+  ApiError,
   errorMessage,
-  useCreateExpense,
+  useCreateStore,
+  useSaveExpense,
   type Expense,
   type Member,
   type Store,
 } from '../api/queries'
-import { formatCents, formatDate, parseEuro, todayIso } from '../lib/money'
+import { centsToInput, formatCents, formatDate, parseEuro, todayIso } from '../lib/money'
+import { CreatablePicker } from './CreatablePicker'
 import { Modal } from './Modal'
 
 type Defaults = { storeId: string; buyerId: string; bookingDate: string }
@@ -20,13 +23,11 @@ export function ExpenseModal({
   members,
   stores,
   defaultBuyerId,
-  onManageStores,
   onClose,
 }: {
   members: Member[]
   stores: Store[]
   defaultBuyerId: string
-  onManageStores: () => void
   onClose: () => void
 }) {
   const [saved, setSaved] = useState<Expense[]>([])
@@ -57,48 +58,84 @@ export function ExpenseModal({
         </ul>
       )}
 
-      {stores.length === 0 ? (
-        <div className="empty-hint">
-          <p>Lege zuerst ein Geschäft an, z. B. deinen Supermarkt.</p>
-          <button type="button" className="button primary" onClick={onManageStores}>
-            Geschäfte verwalten
-          </button>
-        </div>
-      ) : (
-        // New key → fresh, empty form for the next receipt
-        <ExpenseForm
-          key={saved.length}
-          members={members}
-          stores={stores}
-          defaults={defaults}
-          onSaved={(e) => {
-            setSaved((prev) => [...prev, e])
-            // Buyer and date usually stay the same within a stack of receipts
-            setDefaults({ storeId: '', buyerId: e.buyer_id, bookingDate: e.booking_date })
-          }}
-        />
-      )}
+      {/* New key → fresh, empty form for the next receipt */}
+      <ExpenseForm
+        key={saved.length}
+        members={members}
+        stores={stores}
+        defaults={defaults}
+        onSaved={(e) => {
+          setSaved((prev) => [...prev, e])
+          // Buyer and date usually stay the same within a stack of receipts
+          setDefaults({ storeId: '', buyerId: e.buyer_id, bookingDate: e.booking_date })
+        }}
+      />
     </Modal>
   )
 }
 
+/** Edit a single, already saved receipt. */
+export function EditExpenseModal({
+  expense,
+  members,
+  stores,
+  onDelete,
+  onClose,
+}: {
+  expense: Expense
+  members: Member[]
+  stores: Store[]
+  /** Asks whether to delete the expense (the dialog closes) */
+  onDelete: () => void
+  onClose: () => void
+}) {
+  return (
+    <Modal title="Ausgabe bearbeiten" onClose={onClose}>
+      <ExpenseForm
+        members={members}
+        stores={stores}
+        expense={expense}
+        onSaved={onClose}
+        onDelete={onDelete}
+      />
+    </Modal>
+  )
+}
+
+/** Form for a new receipt (`defaults`) or for editing an existing one (`expense`). */
 function ExpenseForm({
   members,
   stores,
   defaults,
+  expense,
   onSaved,
+  onDelete,
 }: {
   members: Member[]
   stores: Store[]
-  defaults: Defaults
+  defaults?: Defaults
+  expense?: Expense
   onSaved: (expense: Expense) => void
+  onDelete?: () => void
 }) {
-  const createExpense = useCreateExpense()
-  const [storeId, setStoreId] = useState(defaults.storeId)
-  const [buyerId, setBuyerId] = useState(defaults.buyerId)
-  const [price, setPrice] = useState('')
-  const [shares, setShares] = useState<Record<string, string>>({})
-  const [bookingDate, setBookingDate] = useState(defaults.bookingDate)
+  const saveExpense = useSaveExpense()
+  const createStore = useCreateStore()
+  // The store object itself: a store created here is not in `stores` right away
+  const [store, setStore] = useState<Store | null>(
+    expense?.store ?? stores.find((s) => s.id === defaults?.storeId) ?? null,
+  )
+  const storeId = store?.id ?? ''
+  const priceRef = useRef<HTMLInputElement>(null)
+  const [buyerId, setBuyerId] = useState(expense?.buyer_id ?? defaults?.buyerId ?? '')
+  const [price, setPrice] = useState(expense ? centsToInput(expense.amount_cents) : '')
+  const [shares, setShares] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      (expense?.shares ?? []).map((s) => [s.member_id, centsToInput(s.amount_cents)]),
+    ),
+  )
+  const [bookingDate, setBookingDate] = useState(
+    expense?.booking_date ?? defaults?.bookingDate ?? todayIso(),
+  )
 
   const priceCents = parseEuro(price)
   const shareCents = members.map((m) => ({
@@ -127,20 +164,23 @@ function ExpenseForm({
     priceCents !== null &&
     priceCents > 0 &&
     error === null &&
-    !createExpense.isPending
+    !saveExpense.isPending
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault()
     if (!canSubmit) return
-    createExpense.mutate(
+    saveExpense.mutate(
       {
-        store_id: storeId,
-        buyer_id: buyerId,
-        amount_cents: priceCents,
-        booking_date: bookingDate,
-        shares: shareCents.flatMap((s) =>
-          s.amount_cents ? [{ member_id: s.member_id, amount_cents: s.amount_cents }] : [],
-        ),
+        id: expense?.id,
+        body: {
+          store_id: storeId,
+          buyer_id: buyerId,
+          amount_cents: priceCents,
+          booking_date: bookingDate,
+          shares: shareCents.flatMap((s) =>
+            s.amount_cents ? [{ member_id: s.member_id, amount_cents: s.amount_cents }] : [],
+          ),
+        },
       },
       { onSuccess: onSaved },
     )
@@ -148,19 +188,29 @@ function ExpenseForm({
 
   return (
     <form className="expense-form" onSubmit={handleSubmit} aria-label="Kassenzettel">
-      <label>
-        Geschäft
-        <select value={storeId} onChange={(e) => setStoreId(e.target.value)} autoFocus required>
-          <option value="" disabled>
-            Bitte wählen …
-          </option>
-          {stores.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <CreatablePicker
+        items={stores}
+        selected={store}
+        onSelect={(next) => {
+          setStore(next)
+          // The buyer is usually right already; the price comes next
+          if (next) priceRef.current?.focus()
+        }}
+        create={(name, done) => createStore.mutate(name, { onSuccess: done })}
+        creating={createStore.isPending}
+        error={
+          createStore.error instanceof ApiError && createStore.error.status === 409
+            ? 'Dieses Geschäft gibt es schon.'
+            : createStore.isError
+              ? errorMessage(createStore.error, 'Geschäft konnte nicht angelegt werden.')
+              : null
+        }
+        onTyping={() => createStore.reset()}
+        label="Geschäft"
+        showLabel
+        placeholder="z. B. Rewe – neue werden angelegt"
+        autoFocus={!expense}
+      />
 
       <label>
         Käufer
@@ -176,6 +226,7 @@ function ExpenseForm({
       <label>
         Preis (€)
         <input
+          ref={priceRef}
           inputMode="decimal"
           value={price}
           onChange={(e) => setPrice(e.target.value)}
@@ -229,15 +280,26 @@ function ExpenseForm({
           {error}
         </p>
       )}
-      {createExpense.isError && (
+      {saveExpense.isError && (
         <p role="alert" className="form-error">
-          {errorMessage(createExpense.error, 'Speichern fehlgeschlagen.')}
+          {errorMessage(saveExpense.error, 'Speichern fehlgeschlagen.')}
         </p>
       )}
 
-      <button type="submit" className="button primary" disabled={!canSubmit}>
-        {createExpense.isPending ? 'Speichert …' : 'Speichern & nächster Zettel'}
-      </button>
+      <div className="form-actions">
+        {onDelete && (
+          <button type="button" className="button danger entry-delete" onClick={onDelete}>
+            Löschen
+          </button>
+        )}
+        <button type="submit" className="button primary" disabled={!canSubmit}>
+          {saveExpense.isPending
+            ? 'Speichert …'
+            : expense
+              ? 'Speichern'
+              : 'Speichern & nächster Zettel'}
+        </button>
+      </div>
     </form>
   )
 }
