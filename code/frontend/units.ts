@@ -17,6 +17,7 @@ export const UNITS: { value: Unit; label: string }[] = [
   { value: 'pack', label: 'Pck.' },
   { value: 'clove', label: 'Zehe' },
   { value: 'slice', label: 'Scheibe' },
+  { value: 'bottle', label: 'Flasche' },
 ]
 
 const LABELS = Object.fromEntries(UNITS.map((u) => [u.value, u.label])) as Record<Unit, string>
@@ -102,6 +103,10 @@ const UNIT_WORDS: Record<string, Unit> = {
   zehen: 'clove',
   scheibe: 'slice',
   scheiben: 'slice',
+  flasche: 'bottle',
+  flaschen: 'bottle',
+  fl: 'bottle',
+  'fl.': 'bottle',
 }
 
 export type ShoppingLine = { name: string; quantity: number | null; unit: Unit | null }

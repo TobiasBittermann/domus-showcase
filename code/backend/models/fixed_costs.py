@@ -1,3 +1,5 @@
+"""Recurring costs and their confirmed transfers."""
+
 import uuid
 from datetime import date, datetime
 
@@ -14,8 +16,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.common.mixins import TimestampMixin
 from app.core.db import Base
-from app.models.common import TimestampMixin
 
 
 class FixedCost(TimestampMixin, Base):

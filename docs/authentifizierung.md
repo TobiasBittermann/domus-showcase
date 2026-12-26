@@ -21,8 +21,8 @@ bestehenden **Mitglied** des Haushalts: Wer sich damit registriert, legt ein Kon
 genau diesem Mitglied verknüpft wird – alle bisherigen Ausgaben und Fixkosten der Person gehören
 dann zu ihrem Konto. Den Link für das erste Mitglied erzeugt der Server-Betreiber per CLI
 (`domus create-household "Familie Muster" "Anna"`), weitere erstellen Mitglieder über
-`POST /api/household/members/{id}/invite`. Ist das Mitglied bereits verknüpft, wird jede weitere
-Einladung für es ungültig.
+`POST /api/household/members/{id}/invite` oder verschicken ihn direkt per E-Mail. Ist das Mitglied
+bereits verknüpft, wird jede weitere Einladung für es ungültig.
 
 ```mermaid
 sequenceDiagram

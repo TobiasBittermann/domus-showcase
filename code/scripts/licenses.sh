@@ -17,7 +17,8 @@ ALLOWED="MIT;BSD;Apache;ISC;PSF;Python Software Foundation;MPL-2.0;Mozilla Publi
 
 # Explicitly approved exceptions:
 #   psycopg, psycopg-binary – LGPL-3.0, used unmodified (approved 2026-11-13)
-APPROVED_EXCEPTIONS="psycopg psycopg-binary"
+#   pi_heif                 – LGPL-3.0, used unmodified (approved 2026-12-10)
+APPROVED_EXCEPTIONS="psycopg psycopg-binary pi_heif"
 
 case "${1:-}" in
   check)
@@ -34,6 +35,9 @@ case "${1:-}" in
       echo
       echo "psycopg and psycopg-binary are licensed under the LGPL-3.0 and are used"
       echo "unmodified. Source code: https://github.com/psycopg/psycopg"
+      echo
+      echo "pi_heif (including the bundled libheif and libde265) is licensed under the"
+      echo "LGPL-3.0 and is used unmodified. Source code: https://github.com/bigcat88/pillow_heif"
       echo
       # pip-licenses prints "UNKNOWN" when a package has no NOTICE file
       $PIP_LICENSES --format=plain-vertical --with-license-file --with-notice-file \

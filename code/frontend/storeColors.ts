@@ -1,4 +1,4 @@
-import type { StoreSlice } from '../../api/queries'
+import type { StoreSlice } from '../../api/dashboard'
 import type { Slice } from './DonutChart'
 
 /** Categorical slots (validated light + dark), defined as CSS variables in index.css. */

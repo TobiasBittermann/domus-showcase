@@ -1,17 +1,19 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
+import { FiCheck } from 'react-icons/fi'
 
+import { ApiError, errorMessage } from '../../api/core'
+import { useCreateStore, useSaveExpense, type Expense, type Store } from '../../api/expenses'
+import { type Member } from '../../api/household'
 import {
-  ApiError,
-  errorMessage,
-  useCreateStore,
-  useSaveExpense,
-  type Expense,
-  type Member,
-  type Store,
-} from '../api/queries'
-import { centsToInput, formatCents, formatDate, parseEuro, todayIso } from '../lib/money'
-import { CreatablePicker } from './CreatablePicker'
-import { Modal } from './Modal'
+  centsToInput,
+  formatCents,
+  formatDate,
+  isEuroSum,
+  parseEuroSum,
+  todayIso,
+} from '../../lib/money'
+import { CreatablePicker } from '../ui/CreatablePicker'
+import { Modal, ModalActions, useModalClose } from '../ui/Modal'
 
 type Defaults = { storeId: string; buyerId: string; bookingDate: string }
 
@@ -38,20 +40,12 @@ export function ExpenseModal({
   })
 
   return (
-    <Modal
-      title="Ausgaben erfassen"
-      onClose={onClose}
-      footer={
-        <button type="submit" className="button">
-          Fertig
-        </button>
-      }
-    >
+    <Modal title="Ausgaben erfassen" onClose={onClose}>
       {saved.length > 0 && (
         <ul className="saved-receipts" aria-label="Gespeicherte Kassenzettel">
           {saved.map((e) => (
             <li key={e.id}>
-              <span aria-hidden="true">✓</span> {e.store.name} · {formatCents(e.amount_cents)} ·{' '}
+              <FiCheck aria-hidden="true" /> {e.store.name} · {formatCents(e.amount_cents)} ·{' '}
               {formatDate(e.booking_date)}
             </li>
           ))}
@@ -79,25 +73,16 @@ export function EditExpenseModal({
   expense,
   members,
   stores,
-  onDelete,
   onClose,
 }: {
   expense: Expense
   members: Member[]
   stores: Store[]
-  /** Asks whether to delete the expense (the dialog closes) */
-  onDelete: () => void
   onClose: () => void
 }) {
   return (
     <Modal title="Ausgabe bearbeiten" onClose={onClose}>
-      <ExpenseForm
-        members={members}
-        stores={stores}
-        expense={expense}
-        onSaved={onClose}
-        onDelete={onDelete}
-      />
+      <ExpenseForm members={members} stores={stores} expense={expense} onSaved={onClose} />
     </Modal>
   )
 }
@@ -109,15 +94,15 @@ function ExpenseForm({
   defaults,
   expense,
   onSaved,
-  onDelete,
 }: {
   members: Member[]
   stores: Store[]
   defaults?: Defaults
   expense?: Expense
   onSaved: (expense: Expense) => void
-  onDelete?: () => void
 }) {
+  const formId = useId()
+  const close = useModalClose()
   const saveExpense = useSaveExpense()
   const createStore = useCreateStore()
   // The store object itself: a store created here is not in `stores` right away
@@ -137,10 +122,13 @@ function ExpenseForm({
     expense?.booking_date ?? defaults?.bookingDate ?? todayIso(),
   )
 
-  const priceCents = parseEuro(price)
+  // Like the shares, the price may be a calculation such as "4+8". It is zero or
+  // negative when returned deposit covers or exceeds the purchase.
+  const priceCents = parseEuroSum(price, { allowNegative: true })
   const shareCents = members.map((m) => ({
     member_id: m.id,
-    amount_cents: parseEuro(shares[m.id] ?? ''),
+    // Shares may be calculations such as "4+8" (several items on the receipt)
+    amount_cents: parseEuroSum(shares[m.id] ?? ''),
   }))
   const sharesValid = shareCents.every((s) => s.amount_cents !== null)
   const sharedCents =
@@ -153,16 +141,14 @@ function ExpenseForm({
       ? 'Ungültiger Preis'
       : !sharesValid
         ? 'Ungültiger Betrag bei einem Anteil'
-        : sharedCents !== null && sharedCents < 0
-          ? 'Persönliche Anteile übersteigen den Preis'
-          : null
+        : null
 
   const canSubmit =
     storeId !== '' &&
     buyerId !== '' &&
     bookingDate !== '' &&
+    price.trim() !== '' &&
     priceCents !== null &&
-    priceCents > 0 &&
     error === null &&
     !saveExpense.isPending
 
@@ -186,8 +172,24 @@ function ExpenseForm({
     )
   }
 
+  // `form` ties the button to this form: ModalActions renders it in the modal footer
+  const saveButton = (
+    <button type="submit" form={formId} className="button button-primary" disabled={!canSubmit}>
+      {saveExpense.isPending
+        ? 'Speichert …'
+        : expense
+          ? 'Speichern'
+          : 'Speichern & nächster Zettel'}
+    </button>
+  )
+
   return (
-    <form className="expense-form" onSubmit={handleSubmit} aria-label="Kassenzettel">
+    <form
+      id={formId}
+      className="form-stack expense-form"
+      onSubmit={handleSubmit}
+      aria-label="Kassenzettel"
+    >
       <CreatablePicker
         items={stores}
         selected={store}
@@ -212,9 +214,14 @@ function ExpenseForm({
         autoFocus={!expense}
       />
 
-      <label>
-        Käufer
-        <select value={buyerId} onChange={(e) => setBuyerId(e.target.value)} required>
+      <label className="field">
+        <span className="label">Käufer</span>
+        <select
+          className="select"
+          value={buyerId}
+          onChange={(e) => setBuyerId(e.target.value)}
+          required
+        >
           {members.map((m) => (
             <option key={m.id} value={m.id}>
               {m.display_name}
@@ -223,21 +230,30 @@ function ExpenseForm({
         </select>
       </label>
 
-      <label>
-        Preis (€)
+      <label className="field">
+        <span className="label">Preis (€)</span>
         <input
+          className="input"
           ref={priceRef}
-          inputMode="decimal"
+          // Text keyboard: the decimal pad on phones has no "+"
+          inputMode="text"
+          autoComplete="off"
           value={price}
           onChange={(e) => setPrice(e.target.value)}
-          placeholder="0,00"
+          onBlur={(e) => {
+            // Replace a calculation with its result once the field is left
+            const cents = parseEuroSum(e.target.value, { allowNegative: true })
+            if (isEuroSum(e.target.value) && cents !== null) setPrice(centsToInput(cents))
+          }}
+          placeholder="0,00 oder 4+8"
           required
         />
       </label>
 
-      <label>
-        Buchungsdatum
+      <label className="field">
+        <span className="label">Buchungsdatum</span>
         <input
+          className="input"
           type="date"
           value={bookingDate}
           onChange={(e) => setBookingDate(e.target.value)}
@@ -248,25 +264,38 @@ function ExpenseForm({
       <fieldset className="shares">
         <legend>Persönliche Anteile</legend>
         {members.map((m) => (
-          <label key={m.id}>
-            {m.display_name} (€)
+          <label key={m.id} className="field">
+            <span className="label">{m.display_name} (€)</span>
             <input
-              inputMode="decimal"
+              className="input"
+              // Text keyboard: the decimal pad on phones has no "+"
+              inputMode="text"
+              autoComplete="off"
               value={shares[m.id] ?? ''}
               onChange={(e) => setShares((prev) => ({ ...prev, [m.id]: e.target.value }))}
-              placeholder="0,00"
+              onBlur={(e) => {
+                // Replace a calculation with its result once the field is left
+                const cents = parseEuroSum(e.target.value)
+                if (isEuroSum(e.target.value) && cents !== null) {
+                  setShares((prev) => ({ ...prev, [m.id]: centsToInput(cents) }))
+                }
+              }}
+              placeholder="0,00 oder 4+8"
             />
           </label>
         ))}
         <div className="computed">
           <span>Geteilt</span>
           <output aria-live="polite">
-            {sharedCents !== null && sharedCents >= 0 && priceCents ? (
+            {/* Negative when the shares exceed the price, e.g. after a deposit refund:
+                everyone is credited an equal part */}
+            {sharedCents !== null && price.trim() !== '' ? (
               <>
                 {formatCents(sharedCents)}
                 {members.length > 1 && (
                   <small> (je {formatCents(sharedCents / members.length)})</small>
                 )}
+                {sharedCents < 0 && <small className="muted"> Gutschrift, z. B. Pfand</small>}
               </>
             ) : (
               '–'
@@ -286,20 +315,14 @@ function ExpenseForm({
         </p>
       )}
 
-      <div className="form-actions">
-        {onDelete && (
-          <button type="button" className="button danger entry-delete" onClick={onDelete}>
-            Löschen
+      <ModalActions>
+        {close && (
+          <button type="button" className="button" onClick={close}>
+            {expense ? 'Abbrechen' : 'Schließen'}
           </button>
         )}
-        <button type="submit" className="button primary" disabled={!canSubmit}>
-          {saveExpense.isPending
-            ? 'Speichert …'
-            : expense
-              ? 'Speichern'
-              : 'Speichern & nächster Zettel'}
-        </button>
-      </div>
+        {saveButton}
+      </ModalActions>
     </form>
   )
 }

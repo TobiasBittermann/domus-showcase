@@ -10,11 +10,13 @@ import icalendar
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.calendar import calendar_recurrence as recurrence
+from app.calendar.calendar_models import CalendarEvent, CalendarFeed, Meal, MealSlot
+from app.calendar.calendar_schemas import OccurrenceIn
+from app.chores import chore_service as chores
 from app.core.config import get_settings
 from app.core.security import generate_token, hash_token, utcnow
-from app.models import CalendarEvent, CalendarFeed, Household, HouseholdMember, Meal, MealSlot
-from app.schemas import OccurrenceIn
-from app.services import chores, recurrence
+from app.household.household_models import Household, HouseholdMember
 
 # Past entries in the feed; calendars rarely look further back
 HISTORY_DAYS = 365

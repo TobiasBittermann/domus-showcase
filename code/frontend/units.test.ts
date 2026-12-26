@@ -7,7 +7,7 @@ import {
   parseShoppingLine,
   quantityToInput,
   unitLabel,
-} from './units'
+} from '../../lib/units'
 
 describe('parseQuantity', () => {
   it('accepts whole numbers, decimals and fractions', () => {

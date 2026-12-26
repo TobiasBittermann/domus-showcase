@@ -27,18 +27,18 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
-from app.core.config import get_settings
-from app.core.security import generate_token, hash_token, utcnow
-from app.models import (
+from app.auth import auth_mail as mail
+from app.auth.auth_models import (
     AuthToken,
     AuthTokenPurpose,
     ChallengePurpose,
-    HouseholdMember,
     Passkey,
     Session,
-    User,
     WebAuthnChallenge,
 )
+from app.core.config import get_settings
+from app.core.security import generate_token, hash_token, utcnow
+from app.household.household_models import HouseholdMember, User
 
 
 def _bad_request(detail: str) -> HTTPException:
@@ -129,6 +129,40 @@ def _create_auth_token(db: DBSession, auth_token: AuthToken) -> tuple[str, AuthT
 def auth_token_url(token: str, auth_token: AuthToken) -> str:
     path = "invite" if auth_token.purpose == AuthTokenPurpose.INVITE else "recover"
     return f"{get_settings().app_url.rstrip('/')}/{path}/{token}"
+
+
+def invite_token_from_url(url: str) -> str | None:
+    """The token of an invitation link of this app, or None for any other URL."""
+    prefix = f"{get_settings().app_url.rstrip('/')}/invite/"
+    token = url.removeprefix(prefix) if url.startswith(prefix) else ""
+    return token if token and "/" not in token else None
+
+
+def send_invite_mail(
+    db: DBSession, invitee: HouseholdMember, sender: HouseholdMember, url: str, to: str
+) -> None:
+    """Send an invitation link created before to `to`; 404 unless it is valid for `invitee`."""
+    token = invite_token_from_url(url)
+    auth_token = get_valid_auth_token(db, token) if token else None
+    if (
+        auth_token is None
+        or auth_token.purpose != AuthTokenPurpose.INVITE
+        or auth_token.member_id != invitee.id
+    ):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Link is invalid or has expired")
+
+    household_name = invitee.household.name
+    hours = get_settings().invite_lifetime_hours
+    mail.send_mail(
+        to,
+        f"Einladung zu „{household_name}“ in Domus",
+        f"Hallo {invitee.display_name},\n\n"
+        f"{sender.display_name} lädt dich in den Haushalt „{household_name}“ in Domus ein.\n"
+        "Über diesen Link legst du dein Konto mit Passkey an:\n\n"
+        f"{url}\n\n"
+        f"Der Link lässt sich nur einmal benutzen und gilt {hours} Stunden ab Erstellung.\n"
+        "Bitte gib ihn nicht weiter.\n",
+    )
 
 
 def get_valid_auth_token(db: DBSession, token: str) -> AuthToken:

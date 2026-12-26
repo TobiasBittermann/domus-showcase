@@ -103,10 +103,11 @@ export function CreatablePicker<T extends Named>({
 
   return (
     <div className="combobox">
-      <label className={showLabel ? 'combobox-label' : 'visually-hidden'} htmlFor={`${id}-input`}>
+      <label className={showLabel ? 'label' : 'visually-hidden'} htmlFor={`${id}-input`}>
         {label}
       </label>
       <input
+        className="input"
         id={`${id}-input`}
         ref={inputRef}
         role="combobox"

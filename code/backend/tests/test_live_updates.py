@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.events import CLOSE, EventBroker
-from app.models import Household
+from app.household.household_models import Household
 from tests.flows import invite_token, register
 
 

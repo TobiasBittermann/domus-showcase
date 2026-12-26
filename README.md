@@ -1,7 +1,8 @@
 # Domus
 
 **Haushalts-App für alle Mitglieder eines Haushalts: gemeinsame Ausgaben und Fixkosten,
-Kalender mit Essensplan, Rezepte, Einkaufsliste, Putzplan und ein Board für gemeinsame Momente.**
+Kalender mit Essensplan, Rezepte, Einkaufsliste, Vorrat, Putzplan, ein Board für gemeinsame Momente
+und ein KI-Assistent, der Rezepte aus Fotos ausliest.**
 Läuft im Browser und auf dem Handy, wird selbst gehostet (Raspberry Pi), Anmeldung ausschließlich
 per **Passkey**: ohne Passwörter.
 
@@ -43,6 +44,11 @@ per **Passkey**: ohne Passwörter.
   Reihenfolge des eigenen Supermarkts, Zutaten der geplanten Mahlzeiten mit einem Klick
   übernehmen (gleiche Zutaten werden zusammengerechnet). Änderungen erscheinen **sofort auf allen
   Geräten**: ideal, wenn zwei Personen gleichzeitig einkaufen.
+- **Vorrat:** Was ist noch im Haus? Abgehakte Einkäufe kommen dazu, mit einem Verbrauch
+  („1 Pck. reicht 1 Woche“) nimmt der Bestand von selbst ab, und Zutaten geplanter Mahlzeiten
+  werden abgezogen.
+- **Assistent:** Fotos oder Text eines Rezepts in den Chat schicken; der Assistent liest Zutaten
+  und Schritte aus, geprüft und gespeichert wird im Rezept-Editor.
 - **Putzplan:** wiederkehrende Aufgaben, fest einer Person zugeordnet oder reihum wechselnd,
   abhaken pro Termin, überfällige Aufgaben oben; erscheinen auch im Kalender.
 - **Momente:** ein digitales Board für gemeinsame Erlebnisse (z. B. die WG-Party) mit Text und
@@ -65,11 +71,12 @@ per **Passkey**: ohne Passwörter.
 | ---------- | --------------------------------------------------------------------------- |
 | Backend    | Python 3.14, FastAPI, SQLAlchemy 2, Alembic, Pydantic, uv                   |
 | Datenbank  | PostgreSQL 18                                                               |
-| Frontend   | React 19, TypeScript, Vite, React Router, TanStack Query, FullCalendar      |
+| Frontend   | React 19, TypeScript, Vite, Tailwind CSS 4, React Router, TanStack Query, FullCalendar |
 | API-Client | aus der OpenAPI-Spezifikation generierte TypeScript-Typen (`openapi-fetch`) |
 | Auth       | WebAuthn / Passkeys (`py_webauthn`), serverseitige Sessions                 |
 | Kalender   | `python-dateutil` (Wiederholungsregeln), `icalendar` (ICS-Abo)              |
-| Bilder     | Pillow: WebP in zwei Größen, Metadaten entfernt                             |
+| Bilder     | Pillow, `pi-heif` (iPhone-Fotos): WebP in zwei Größen, Metadaten entfernt   |
+| KI         | Claude API (Anthropic) mit strukturierten Antworten                         |
 | Live       | Server-Sent Events                                                          |
 | Qualität   | pytest, Vitest + Testing Library, Ruff, oxlint, Prettier                    |
 | Betrieb    | Docker Compose auf einem Raspberry Pi (ARM64), Caddy, Tailscale Funnel      |
@@ -92,6 +99,13 @@ per **Passkey**: ohne Passwörter.
 - **Live-Updates ohne Polling:** Ändert jemand die Einkaufsliste, schickt der Server allen offenen
   Geräten des Haushalts ein Server-Sent Event; ein Herzschlag erkennt halbtote Verbindungen.
   → [Broker](code/backend/core/events.py) · [Tests](code/backend/tests/test_live_updates.py)
+- **KI mit klaren Grenzen:** Das Modell antwortet in einem festen Schema, sein Vorschlag wird mit
+  den Zutaten des Haushalts abgeglichen, unsicher Gelesenes markiert und nichts ohne Prüfung
+  gespeichert. Ein Tageslimit pro Haushalt deckelt die Kosten.
+  → [Service](code/backend/services/assistant.py) · [Limit](code/backend/services/assistant_usage.py)
+- **Vorrat, der mitrechnet:** Gespeichert werden nur Zählung und Verbrauch, der aktuelle Bestand
+  wird daraus berechnet. Einheiten lassen sich pro Artikel umrechnen (1 Pck. = 1 l).
+  → [Code](code/backend/services/pantry.py)
 - **Eingabe, die mitdenkt:** „2 Pck. Butter“ oder „1,5 kg Mehl“ wird in Menge, Einheit und
   Artikel zerlegt; die Abteilung merkt sich Domus pro Artikel. Auswahlfelder legen Unbekanntes
   beim Tippen an, ohne Rückfrage. → [Parser](code/frontend/units.ts) ·
@@ -117,7 +131,7 @@ per **Passkey**: ohne Passwörter.
 - **Lizenz-Compliance automatisiert:** Jeder Build prüft die Lizenzen aller Abhängigkeiten und
   erzeugt die Lizenzhinweise (`THIRD_PARTY_LICENSES.txt`) automatisch.
   → [Skript](code/scripts/licenses.sh)
-- **Getestet:** 142 Backend-Tests gegen eine echte PostgreSQL-Datenbank, 111 Frontend-Tests mit
+- **Getestet:** 145 Backend-Tests gegen eine echte PostgreSQL-Datenbank, 92 Frontend-Tests mit
   Vitest und Testing Library.
 
 ## Screenshots
@@ -144,6 +158,12 @@ Alle Screenshots zeigen fiktive Demodaten.
 | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | <img src="docs/screenshots/desktop-shopping.png" alt="Einkaufsliste nach Abteilungen" width="280"> | <img src="docs/screenshots/desktop-chores.png" alt="Putzplan mit Aufgaben" width="280"> | <img src="docs/screenshots/desktop-moments.png" alt="Board mit Momenten" width="280"> |
 
+**Assistent und Vorrat:**
+
+| Assistent | Vorrat |
+| --------- | ------ |
+| <img src="docs/screenshots/desktop-assistant.png" alt="Assistent liest ein Rezept aus einem Foto" width="420"> | <img src="docs/screenshots/desktop-pantry.png" alt="Vorrat mit Füllständen" width="420"> |
+
 **Ausgaben und Fixkosten:**
 
 | Ausgaben-Liste                                                                           | Kassenzettel erfassen                                                                                      | Fixkosten                                                                                             |
@@ -167,7 +187,7 @@ Alle Screenshots zeigen fiktive Demodaten.
 | Pfad                                                   | Inhalt                                                                 |
 | ------------------------------------------------------ | ---------------------------------------------------------------------- |
 | [docs/finanzen.md](docs/finanzen.md)                   | Ausgaben, Abrechnung, Fixkosten und Startseite im Detail               |
-| [docs/planung.md](docs/planung.md)                     | Kalender, Wiederholungen, Essensplan, Rezepte, Einkaufsliste, Putzplan |
+| [docs/planung.md](docs/planung.md)                     | Kalender, Essensplan, Rezepte, Assistent, Einkaufsliste, Vorrat, Putzplan |
 | [docs/architektur.md](docs/architektur.md)             | Aufbau, Komponenten, Datenmodell, Bilder, Live-Updates, Betrieb        |
 | [docs/authentifizierung.md](docs/authentifizierung.md) | Passkey-Abläufe mit Sequenzdiagrammen                                  |
 | [docs/entscheidungen.md](docs/entscheidungen.md)       | Wichtige Designentscheidungen und ihre Begründung                      |
@@ -188,7 +208,8 @@ Alle Screenshots zeigen fiktive Demodaten.
 | Putzplan                                        | ✅ fertig                   |
 | Momente                                         | ✅ fertig                   |
 | Betrieb auf dem Raspberry Pi mit HTTPS          | ✅ in Benutzung             |
-| Vorrat (was ist noch im Haus?)                  | 🔜 als Nächstes             |
+| Vorrat mit Verbrauch und Umrechnung             | ✅ fertig                   |
+| KI-Assistent für Rezepte                        | ✅ fertig                   |
 | PWA mit Push-Benachrichtigungen                 | 🔜 geplant                  |
 | Lizenzen und Abos                               | 🔜 geplant                  |
 

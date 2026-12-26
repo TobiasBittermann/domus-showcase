@@ -4,10 +4,11 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
+from app.auth import auth_service as auth
 from app.core.config import get_settings
 from app.core.db import SessionLocal, get_db
-from app.models import HouseholdMember, User
-from app.services import auth, household
+from app.household import household_service as household
+from app.household.household_models import HouseholdMember, User
 
 DB = Annotated[Session, Depends(get_db)]
 

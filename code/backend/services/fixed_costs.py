@@ -8,8 +8,9 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import FixedCost, FixedCostPayment, FixedCostShare, Household, HouseholdMember
-from app.schemas import FixedCostIn, PaymentUpdate
+from app.fixed_costs.fixed_cost_models import FixedCost, FixedCostPayment, FixedCostShare
+from app.fixed_costs.fixed_cost_schemas import FixedCostIn, PaymentUpdate
+from app.household.household_models import Household, HouseholdMember
 
 
 class FixedCostError(ValueError):

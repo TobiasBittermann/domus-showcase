@@ -12,8 +12,8 @@ from zoneinfo import ZoneInfo
 
 from dateutil.rrule import DAILY, MONTHLY, WEEKLY, YEARLY, rrule
 
-from app.models import CalendarEvent
-from app.schemas import OccurrenceIn
+from app.calendar.calendar_models import CalendarEvent
+from app.calendar.calendar_schemas import OccurrenceIn
 
 _FREQ = {"daily": DAILY, "weekly": WEEKLY, "monthly": MONTHLY, "yearly": YEARLY}
 _ALL_DAY_KEY = "%Y%m%d"

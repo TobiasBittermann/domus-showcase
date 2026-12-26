@@ -1,6 +1,6 @@
 # Planen und Organisieren
 
-Kalender, Essensplan, Rezepte, Einkaufsliste, Putzplan und Momente: alles, was ein Haushalt
+Kalender, Essensplan, Rezepte, Einkaufsliste, Vorrat, Putzplan und Momente: alles, was ein Haushalt
 außer Geld organisieren muss. Wie bei den Finanzen hängen alle Daten am Haushalt; berechnet wird,
 was sich berechnen lässt (einzelne Termine einer Serie, wer mit Putzen dran ist), gespeichert wird
 nur, was jemand eingegeben hat.
@@ -78,6 +78,38 @@ Kalender, Thunderbird oder Outlook einbinden. Der Feed folgt RFC 5545:
   angelegt; die zuletzt verwendete Einheit merkt sich Domus und schlägt sie beim nächsten Rezept
   vor, sie bleibt aber änderbar.
 
+## Assistent
+
+<img src="screenshots/desktop-assistant.png" alt="Chat mit dem Foto eines Rezepts und dem ausgelesenen Vorschlag" width="720">
+
+Rezepte abzutippen ist mühsam. Der Assistent liest sie aus bis zu fünf Fotos oder eingefügtem Text
+aus und nimmt danach Änderungswünsche an („für 6 Personen“).
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant API as Backend
+    participant KI as Claude API
+    B->>API: Unterhaltung + verkleinerte Fotos
+    API->>API: Tageslimit prüfen, Anfrage zählen
+    API->>KI: Fotos, Text, bekannte Zutaten
+    KI-->>API: Antwort im festen Schema
+    API->>API: begrenzen, mit Zutaten abgleichen
+    API-->>B: Text + Rezeptvorschlag
+    B->>B: im Rezept-Editor prüfen und speichern
+```
+
+- **Nur ein Vorschlag:** Gespeichert wird erst im Rezept-Editor. Neue Zutaten und unsicher
+  Gelesenes sind markiert.
+- **Bekannte Zutaten:** Das Modell erhält die Zutatenliste des Haushalts, damit „Zwiebeln“ und
+  „Zwiebel“ nicht zwei Artikel werden.
+- **Datenschutz:** Die Unterhaltung lebt nur im Browser. Der Server speichert je Anfrage nur
+  Zeitpunkt, Person und Token-Verbrauch. Fotos und Texte gehen zum Auslesen an Anthropic, darauf
+  weist die App hin.
+- **Kosten:** Tageslimit pro Haushalt; ist das Modell nicht erreichbar, zählt die Anfrage nicht.
+
+→ [Service](../code/backend/services/assistant.py) · [Limit](../code/backend/services/assistant_usage.py)
+
 ## Einkaufsliste
 
 <img src="screenshots/desktop-shopping.png" alt="Einkaufsliste nach Abteilungen sortiert" width="720">
@@ -95,6 +127,21 @@ Kalender, Thunderbird oder Outlook einbinden. Der Feed folgt RFC 5545:
   hält die Verbindung durch Proxys offen; bleibt er aus, baut der Browser die Verbindung neu auf.
   → [Broker](../code/backend/core/events.py) · [Tests](../code/backend/tests/test_live_updates.py)
 - **Ohne Hürden:** Abhaken mit einem Tipp, Löschen direkt in der Zeile, Bearbeiten per Dialog.
+
+## Vorrat
+
+<img src="screenshots/desktop-pantry.png" alt="Vorrat mit Füllständen und Reichweite" width="720">
+
+- **Ein Artikelstamm:** Zutaten, Haushaltswaren und Sonstiges. Was auf die Einkaufsliste kommt, wird
+  hier automatisch angelegt; Abhaken erhöht den Bestand.
+- **Verbrauch:** Mit „1 Pck. reicht 1 Woche“ sinkt der Bestand von selbst. Gespeichert sind nur die
+  letzte Zählung und die Rate, der aktuelle Wert wird berechnet.
+- **Umrechnung pro Artikel:** g/kg und ml/l rechnet Domus immer um, eigene Regeln wie
+  „1 Pck. = 1 l“ gelten in beide Richtungen.
+- **Kochen:** Zutaten geplanter Rezepte werden in der Nacht nach dem Tag einmalig abgezogen,
+  umgerechnet auf die geplanten Portionen.
+
+→ [Code](../code/backend/services/pantry.py)
 
 ## Putzplan
 

@@ -1,7 +1,7 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 
-import { hexToHsv, hexToRgb, hsvToHex, hsvToRgb, type Hsv } from '../lib/color'
-import { MEMBER_COLORS } from '../lib/memberColors'
+import { hexToHsv, hexToRgb, hsvToHex, hsvToRgb, type Hsv } from '../../lib/color'
+import { MEMBER_COLORS } from '../../lib/memberColors'
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
 
@@ -108,9 +108,10 @@ export function ColorPicker({
       />
       <div className="color-fields">
         <span className="color-preview" style={{ background: hex }} aria-hidden="true" />
-        <label>
-          HEX
+        <label className="field">
+          <span className="label">HEX</span>
           <input
+            className="input"
             value={hexText}
             maxLength={7}
             spellCheck={false}
@@ -120,9 +121,10 @@ export function ColorPicker({
           />
         </label>
         {(['r', 'g', 'b'] as const).map((c) => (
-          <label key={c}>
-            {c.toUpperCase()}
+          <label key={c} className="field">
+            <span className="label">{c.toUpperCase()}</span>
             <input
+              className="input"
               type="number"
               min={0}
               max={255}

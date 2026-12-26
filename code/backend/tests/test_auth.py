@@ -1,5 +1,5 @@
-from app.models import User
-from app.services import auth
+from app.auth import auth_service as auth
+from app.household.household_models import User
 from tests.flows import invite_token, login, register
 from tests.softauthn import SoftAuthenticator
 

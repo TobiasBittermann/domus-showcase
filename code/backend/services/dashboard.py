@@ -7,24 +7,23 @@ from datetime import date
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import Expense, Household, HouseholdMember, Settlement, Store
-from app.schemas import (
+from app.dashboard.dashboard_schemas import (
     DashboardOut,
     FixedCostDebtOut,
     MemberMonthOut,
-    SettlementIn,
     StoreSliceOut,
     TransferOut,
 )
-from app.services import fixed_costs
-
-
-class SettlementError(ValueError):
-    pass
+from app.expenses.expense_models import Expense, Settlement, Store
+from app.fixed_costs import fixed_cost_service as fixed_costs
+from app.household.household_models import Household, HouseholdMember
 
 
 def split_evenly(cents: int, parts: int) -> list[int]:
-    """Split into `parts` amounts that differ by at most one cent (first ones get more)."""
+    """Split into `parts` amounts that differ by at most one cent (first ones get more).
+
+    Works for negative amounts too (a shared deposit refund): -1001 → [-500, -501].
+    """
     base, remainder = divmod(cents, parts)
     return [base + (1 if i < remainder else 0) for i in range(parts)]
 
@@ -94,63 +93,6 @@ def minimal_transfers(balance: dict[uuid.UUID, int]) -> list[TransferOut]:
     return transfers
 
 
-def list_settlements(db: Session, household: Household) -> list[Settlement]:
-    stmt = (
-        select(Settlement)
-        .where(Settlement.household_id == household.id)
-        .order_by(Settlement.settled_on.desc(), Settlement.created_at.desc())
-    )
-    return list(db.scalars(stmt))
-
-
-def get_settlement(db: Session, household: Household, settlement_id: uuid.UUID) -> Settlement:
-    settlement = db.get(Settlement, settlement_id)
-    if settlement is None or settlement.household_id != household.id:
-        raise LookupError("Settlement not found")
-    return settlement
-
-
-def _check_settlement_members(household: Household, data: SettlementIn) -> None:
-    member_ids = {m.id for m in household.members}
-    if data.from_member_id not in member_ids or data.to_member_id not in member_ids:
-        raise SettlementError("Settlement refers to a non-member")
-
-
-def create_settlement(
-    db: Session, member: HouseholdMember, data: SettlementIn, today: date | None = None
-) -> Settlement:
-    _check_settlement_members(member.household, data)
-    settlement = Settlement(
-        household_id=member.household_id,
-        from_member_id=data.from_member_id,
-        to_member_id=data.to_member_id,
-        amount_cents=data.amount_cents,
-        settled_on=data.settled_on or today or date.today(),
-        created_by_id=member.id,
-    )
-    db.add(settlement)
-    db.commit()
-    return settlement
-
-
-def update_settlement(
-    db: Session, household: Household, settlement: Settlement, data: SettlementIn
-) -> Settlement:
-    _check_settlement_members(household, data)
-    settlement.from_member_id = data.from_member_id
-    settlement.to_member_id = data.to_member_id
-    settlement.amount_cents = data.amount_cents
-    if data.settled_on is not None:
-        settlement.settled_on = data.settled_on
-    db.commit()
-    return settlement
-
-
-def delete_settlement(db: Session, settlement: Settlement) -> None:
-    db.delete(settlement)
-    db.commit()
-
-
 # --- Dashboard -------------------------------------------------------------------
 
 
@@ -172,9 +114,11 @@ def _by_store(db: Session, household: Household, start: date, end: date) -> list
         .group_by(Store.id, Store.name)
         .order_by(func.sum(Expense.amount_cents).desc(), Store.name)
     )
+    # A store with only deposit refunds has nothing to show in a spending chart
     return [
         StoreSliceOut(store_id=sid, name=name, amount_cents=int(total), count=count)
         for sid, name, total, count in rows
+        if total > 0
     ]
 
 

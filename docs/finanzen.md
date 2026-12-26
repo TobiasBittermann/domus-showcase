@@ -36,14 +36,16 @@ Ein Kassenzettel wird so aufgeteilt:
 - Beträge werden durchgehend als **ganze Cent** (`int`) gespeichert und gerechnet, nie als
   Gleitkommazahl.
 - Beim Aufteilen geht **kein Cent verloren**: `split_evenly(701, 2) == [351, 350]`.
-- Persönliche Anteile dürfen den Betrag nicht übersteigen; das prüfen Pydantic-Validierung,
-  Datenbank-Constraints (`CHECK amount_cents > 0`) und das Formular.
+- **Pfand:** Der Betrag darf null oder negativ sein, und persönliche Anteile dürfen ihn
+  übersteigen. Der negative Rest wird allen zu gleichen Teilen gutgeschrieben. Anteile selbst sind
+  immer positiv (Pydantic und `CHECK amount_cents > 0`).
+- Preis und Anteile nehmen auch **Rechnungen** wie `4+8` an.
 - Wer **später einzieht**, erbt keine alten Kosten: Der geteilte Betrag wird nur unter den
   Mitgliedern aufgeteilt, die beim Erfassen schon im Haushalt waren.
 - Das **Geschäft** wird getippt: Vorschläge erscheinen beim Schreiben, ein neues Geschäft wird
   ohne Rückfrage angelegt.
-- Ausgaben und Ausgleichszahlungen lassen sich jederzeit **bearbeiten und löschen**, am Handy
-  über eine feste Aktionsspalte und direkt im Bearbeiten-Dialog.
+- Ausgaben und Ausgleichszahlungen lassen sich jederzeit **bearbeiten** (Klick auf die Zeile) **und
+  löschen**.
 
 ## Wer schuldet wem? – minimale Überweisungen
 
@@ -113,7 +115,7 @@ erDiagram
     }
 ```
 
-→ [Code](../code/backend/services/fixed_costs.py) · [Modell](../code/backend/models/fixed_cost.py)
+→ [Code](../code/backend/services/fixed_costs.py) · [Modell](../code/backend/models/fixed_costs.py)
 
 ## Startseite (Dashboard)
 

@@ -4,8 +4,8 @@ from datetime import date
 import pytest
 
 from app.core.config import get_settings
-from app.services.dashboard import add_months, minimal_transfers, split_evenly
-from app.services.fixed_costs import current_month
+from app.dashboard.dashboard_service import add_months, minimal_transfers, split_evenly
+from app.fixed_costs.fixed_cost_service import current_month
 
 
 @pytest.fixture(autouse=True)
@@ -52,6 +52,7 @@ def transfers(client) -> list[tuple[str, str, int]]:
 def test_helpers():
     assert split_evenly(700, 2) == [350, 350]
     assert split_evenly(701, 2) == [351, 350]
+    assert split_evenly(-1001, 2) == [-500, -501]
     assert add_months(date(2026, 1, 1), -2) == date(2025, 11, 1)
     assert add_months(date(2026, 12, 1), 1) == date(2027, 1, 1)
 
@@ -73,6 +74,29 @@ def test_example_from_the_receipt(client, members, stores):
         shares=[(members["U1"], 300), (members["U2"], 1000)],
     )
     assert transfers(client) == [(members["U2"], members["U1"], 1350)]
+
+
+def test_deposit_refund_is_credited_to_everyone(client, members, stores):
+    # U2 already owes U1 20 €
+    expense(client, stores["Rewe"], members["U1"], 4000)
+    # U1 buys 30 € and returns 20 € deposit: pays 10 €, of which 20 € are U1's own
+    # items. The -10 € shared remainder credits each member 5 €, so this receipt
+    # alone means U1 owes U2 5 €.
+    expense(client, stores["Rewe"], members["U1"], 1000, shares=[(members["U1"], 2000)])
+    assert transfers(client) == [(members["U2"], members["U1"], 1500)]
+
+
+def test_deposit_refund_without_purchase(client, members, stores):
+    # U1 only returns 5 € deposit: U1 got money that belongs to both, owes U2 2,50 €
+    expense(client, stores["Rewe"], members["U1"], -500)
+    assert transfers(client) == [(members["U1"], members["U2"], 250)]
+
+
+def test_deposit_refund_equal_to_purchase(client, members, stores):
+    # U1 buys 10 € of U2's items and returns 10 € deposit, so pays 0 €. The deposit
+    # belongs to both: U2 carries 10 - 5 = 5 €, U1 -5 € → U2 owes U1 5 €
+    expense(client, stores["Rewe"], members["U1"], 0, shares=[(members["U2"], 1000)])
+    assert transfers(client) == [(members["U2"], members["U1"], 500)]
 
 
 def test_settlement_clears_the_debt(client, members, stores):

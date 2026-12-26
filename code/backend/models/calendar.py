@@ -1,14 +1,29 @@
+"""Appointments, planned meals and subscription links."""
+
+import enum
 import uuid
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, Column, Date, DateTime, ForeignKey, String, Table, Text
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    String,
+    Table,
+    Text,
+    false,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.common.mixins import TimestampMixin
+from app.common.types import pg_enum
 from app.core.db import Base
-from app.models.common import TimestampMixin
-from app.models.household.member import HouseholdMember
+from app.household.household_models import HouseholdMember
+from app.recipes.recipe_models import Recipe
 
 event_participants = Table(
     "calendar_event_participants",
@@ -87,3 +102,55 @@ class EventException(Base):
     cancelled: Mapped[bool] = mapped_column(default=False)
     # Changed fields of this occurrence (title, times, location, notes, participants)
     override: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+
+class CalendarFeed(TimestampMixin, Base):
+    """Secret, read-only iCalendar link to subscribe to the household calendar
+    in other apps. Only the token's hash is stored; one link per member."""
+
+    __tablename__ = "calendar_feeds"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    household_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("households.id", ondelete="CASCADE"), index=True
+    )
+    member_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("household_members.id", ondelete="CASCADE"), unique=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    include_meals: Mapped[bool] = mapped_column(default=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MealSlot(enum.StrEnum):
+    BREAKFAST = "breakfast"
+    LUNCH = "lunch"
+    DINNER = "dinner"
+    SNACK = "snack"
+
+
+class Meal(TimestampMixin, Base):
+    """A planned meal: a recipe or free text (e.g. "eating out") on a day."""
+
+    __tablename__ = "meals"
+    __table_args__ = (
+        CheckConstraint("recipe_id is not null or title is not null", name="recipe_or_title"),
+        CheckConstraint("servings is null or servings > 0", name="servings_positive"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    household_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("households.id", ondelete="CASCADE"), index=True
+    )
+    date: Mapped[date] = mapped_column(Date, index=True)
+    slot: Mapped[MealSlot] = mapped_column(pg_enum(MealSlot, "meal_slot"))
+    # Deleting a recipe keeps its title here (see services.recipes.delete_recipe)
+    recipe_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("recipes.id", ondelete="RESTRICT"), index=True
+    )
+    title: Mapped[str | None] = mapped_column(String(200))
+    servings: Mapped[int | None]
+    # Set once the recipe's ingredients were taken from the pantry (after the day)
+    stock_deducted: Mapped[bool] = mapped_column(default=False, server_default=false())
+
+    recipe: Mapped[Recipe | None] = relationship(lazy="joined")

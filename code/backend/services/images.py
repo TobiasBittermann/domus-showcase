@@ -9,7 +9,7 @@ from typing import Any, BinaryIO, Protocol
 
 from sqlalchemy.orm import Session
 
-from app.services import media
+from app.common import media
 
 MAX_IMAGES = 5
 

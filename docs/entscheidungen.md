@@ -176,12 +176,38 @@ die Abteilung pro Artikel.
 Ein falsch angelegter Eintrag ist leicht umbenannt oder gelöscht, eine unterbrochene Eingabe
 nervt bei jedem Einkauf.
 
+## KI nur als Vorschlag
+
+**Entscheidung:** Der Assistent liest Rezepte aus, speichert aber nichts. Das Modell antwortet in
+einem festen Schema, das Backend begrenzt die Werte und gleicht die Zutaten ab.
+
+**Warum:** Ein Modell kann sich verlesen. Ein falsch gelesenes „500 g Salz“ soll jemand sehen,
+bevor es im Rezept, auf der Einkaufsliste und im Vorrat landet. Der Anbieter steckt in einer
+einzigen Datei und ließe sich austauschen; ohne API-Schlüssel ist der Assistent abgeschaltet.
+
+## Vorrat berechnen statt herunterzählen
+
+**Entscheidung:** Gespeichert werden Bestand, Zeitpunkt und Verbrauchsrate; der aktuelle Bestand
+ergibt sich bei jeder Abfrage daraus.
+
+**Warum:** Ein täglicher Job, der jeden Artikel herunterzählt, müsste verpasste Läufe nachholen und
+würde ständig schreiben. Die Berechnung stimmt immer, auch nach einem Ausfall des Servers.
+
+## Ein Ordner pro Bereich
+
+**Entscheidung:** Backend und Frontend sind nach Fachbereichen gegliedert statt nach technischen
+Schichten.
+
+**Warum:** Mit zwölf Bereichen lagen zusammengehörige Dateien weit auseinander. Jetzt liegt alles,
+was eine Änderung betrifft, beieinander.
+
 ## Selbst gehostet auf dem Raspberry Pi
 
 **Entscheidung:** Betrieb per Docker Compose auf eigener Hardware, von außen erreichbar über
 Tailscale Funnel.
 
-**Warum:** Haushaltsdaten (Ausgaben, Fotos, Termine) bleiben auf eigener Hardware. Docker sorgt
+**Warum:** Haushaltsdaten (Ausgaben, Fotos, Termine) bleiben auf eigener Hardware; nur was jemand
+dem Assistenten schickt, geht samt Zutatenliste an Anthropic. Docker sorgt
 dafür, dass Entwicklung auf dem PC und Betrieb auf dem Pi identisch sind. Tailscale Funnel liefert
 HTTPS mit gültigem Zertifikat, ohne einen Port am Router zu öffnen.
 
